@@ -72,6 +72,18 @@ def upload_vehicle_media(payload: MediaUploadRequest):
             detail="Chỉ hỗ trợ tệp hình ảnh (JPG, PNG, WEBP) hoặc video (MP4, WEBM, MOV).",
         )
 
+    # Trên môi trường Serverless (Vercel), thư mục /tmp bị xóa sau mỗi phiên lạnh;
+    # với ảnh tải qua kênh dự phòng, trả trực tiếp Data URI bền vững để lưu CSDL không bao giờ mất khi F5.
+    if os.environ.get("VERCEL") and ext in {".jpg", ".jpeg", ".png", ".webp"}:
+        mime_map = {
+            ".jpg": "image/jpeg",
+            ".jpeg": "image/jpeg",
+            ".png": "image/png",
+            ".webp": "image/webp",
+        }
+        clean_b64 = base64.b64encode(binary).decode("ascii")
+        return {"url": f"data:{mime_map[ext]};base64,{clean_b64}"}
+
     file_name = f"{uuid.uuid4().hex}{ext}"
     dest = UPLOAD_DIR / file_name
     dest.write_bytes(binary)

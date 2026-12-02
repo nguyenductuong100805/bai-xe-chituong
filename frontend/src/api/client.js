@@ -98,6 +98,45 @@ function getActiveAccessToken() {
   }
 }
 
+function compressImageFile(file, maxDim = 1280, quality = 0.84) {
+  return new Promise((resolve, reject) => {
+    if (!file.type || !file.type.startsWith("image/")) {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error("Không thể đọc tệp trên thiết bị."));
+      reader.readAsDataURL(file);
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        let { width, height } = img;
+        if (width > maxDim || height > maxDim) {
+          if (width >= height) {
+            height = Math.round((height * maxDim) / width);
+            width = maxDim;
+          } else {
+            width = Math.round((width * maxDim) / height);
+            height = maxDim;
+          }
+        }
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL("image/jpeg", quality));
+      };
+      img.onerror = () => resolve(reader.result);
+      img.src = reader.result;
+    };
+    reader.onerror = () => reject(new Error("Không thể đọc tệp hình ảnh trên thiết bị."));
+    reader.readAsDataURL(file);
+  });
+}
+
 async function request(path, options = {}) {
   const token = getActiveAccessToken();
   const headers = {
@@ -138,6 +177,11 @@ export const api = {
   getProfile: (userId) => request(`/auth/profile/${userId}`),
   updateProfile: (userId, payload) =>
     request(`/auth/profile/${userId}`, { method: "PUT", body: JSON.stringify(payload) }),
+  updateAvatar: (userId, avatarUrl) =>
+    request(`/auth/profile/${userId}/avatar`, {
+      method: "PATCH",
+      body: JSON.stringify({ avatar_url: avatarUrl }),
+    }),
   getLicenseRules: () => request("/auth/license-rules"),
   submitCustomerLicense: (customerId, payload) =>
     request(`/auth/customers/${customerId}/submit-license`, {
@@ -151,26 +195,18 @@ export const api = {
     }),
   getCustomerKycSignedUrls: (customerId) =>
     request(`/auth/customers/${customerId}/kyc-signed-urls`),
-  uploadPrivateKycDocument: (file) =>
-    new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = async () => {
-        try {
-          const res = await request("/auth/kyc-upload", {
-            method: "POST",
-            body: JSON.stringify({
-              filename: file.name,
-              content_base64: reader.result,
-            }),
-          });
-          resolve({ url: res.storage_ref });
-        } catch (err) {
-          reject(err);
-        }
-      };
-      reader.onerror = () => reject(new Error("Không thể đọc tệp ảnh giấy tờ trên thiết bị."));
-      reader.readAsDataURL(file);
-    }),
+  uploadPrivateKycDocument: async (file) => {
+    const dataUrl = await compressImageFile(file, 1400, 0.85);
+    const baseName = (file.name || "license").replace(/\.[^.]+$/, "");
+    const res = await request("/auth/kyc-upload", {
+      method: "POST",
+      body: JSON.stringify({
+        filename: `${baseName}.jpg`,
+        content_base64: dataUrl,
+      }),
+    });
+    return { url: res.storage_ref, previewUrl: dataUrl };
+  },
   getCustomers: () => request("/auth/customers"),
   getDrivers: () => request("/auth/drivers"),
   askChatbot: (message, history = []) =>
@@ -242,49 +278,43 @@ export const api = {
     }),
   uploadVehicleMedia: async (file) => {
     if (SUPABASE_URL && SUPABASE_KEY) {
-      const ext = file.name.split(".").pop()?.toLowerCase() || "bin";
-      const objectPath = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}.${ext}`;
-      const uploadRes = await fetch(
-        `${SUPABASE_URL}/storage/v1/object/${SUPABASE_BUCKET}/${objectPath}`,
-        {
-          method: "POST",
-          headers: {
-            apikey: SUPABASE_KEY,
-            Authorization: `Bearer ${SUPABASE_KEY}`,
-            "Content-Type": file.type || "application/octet-stream",
-            "x-upsert": "true",
-          },
-          body: file,
-        }
-      );
-      if (!uploadRes.ok) {
-        throw new Error(
-          "Tải tệp hình ảnh/video chưa thành công. Vui lòng kiểm tra kết nối mạng và thử lại."
+      try {
+        const ext = file.name.split(".").pop()?.toLowerCase() || "bin";
+        const objectPath = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}.${ext}`;
+        const uploadRes = await fetch(
+          `${SUPABASE_URL}/storage/v1/object/${SUPABASE_BUCKET}/${objectPath}`,
+          {
+            method: "POST",
+            headers: {
+              apikey: SUPABASE_KEY,
+              Authorization: `Bearer ${SUPABASE_KEY}`,
+              "Content-Type": file.type || "application/octet-stream",
+              "x-upsert": "true",
+            },
+            body: file,
+          }
         );
+        if (uploadRes.ok) {
+          return {
+            url: `${SUPABASE_URL}/storage/v1/object/public/${SUPABASE_BUCKET}/${objectPath}`,
+          };
+        }
+      } catch {
+        // Tự động chuyển sang kênh lưu dự phòng phía máy chủ nếu kết nối kho ảnh bị gián đoạn
       }
-      return {
-        url: `${SUPABASE_URL}/storage/v1/object/public/${SUPABASE_BUCKET}/${objectPath}`,
-      };
     }
 
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = async () => {
-        try {
-          const res = await request("/vehicles/upload-media", {
-            method: "POST",
-            body: JSON.stringify({
-              filename: file.name,
-              content_base64: reader.result,
-            }),
-          });
-          resolve(res);
-        } catch (err) {
-          reject(err);
-        }
-      };
-      reader.onerror = () => reject(new Error("Không thể đọc tệp tải lên trên thiết bị."));
-      reader.readAsDataURL(file);
+    const isImage = Boolean(file.type && file.type.startsWith("image/"));
+    const dataUrl = await compressImageFile(file, 1280, 0.84);
+    const filename = isImage
+      ? `${(file.name || "image").replace(/\.[^.]+$/, "")}.jpg`
+      : file.name;
+    return request("/vehicles/upload-media", {
+      method: "POST",
+      body: JSON.stringify({
+        filename,
+        content_base64: dataUrl,
+      }),
     });
   },
   addVehicleReview: (id, payload) =>

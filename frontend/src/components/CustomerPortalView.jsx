@@ -68,6 +68,7 @@ export default function CustomerPortalView({
   const [uploadingLicense, setUploadingLicense] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [showLicenseForm, setShowLicenseForm] = useState(false);
+  const [licensePreviews, setLicensePreviews] = useState({ front: "", back: "" });
   const [actionMsg, setActionMsg] = useState("");
 
   const customer = auth.customer || {};
@@ -105,6 +106,15 @@ export default function CustomerPortalView({
       })
       .catch(() => {});
   };
+
+  useEffect(() => {
+    const latestAvatar = customer.avatar_url || auth?.avatar_url || "";
+    if (latestAvatar) {
+      setProfileForm((prev) =>
+        prev.avatar_url === latestAvatar ? prev : { ...prev, avatar_url: latestAvatar }
+      );
+    }
+  }, [customer.avatar_url, auth?.avatar_url]);
 
   // Tự động đồng bộ ngay trạng thái duyệt GPLX từ server khi chuyển tab hoặc đang chờ duyệt
   useEffect(() => {
@@ -147,6 +157,15 @@ export default function CustomerPortalView({
         ...prev,
         [side === "FRONT" ? "license_front_url" : "license_back_url"]: uploaded.url,
       }));
+      setLicensePreviews((prev) => ({
+        ...prev,
+        [side === "FRONT" ? "front" : "back"]: uploaded.previewUrl || uploaded.url,
+      }));
+      setSaveMsg(
+        side === "FRONT"
+          ? "Đã tải xong ảnh mặt trước bằng lái. Nhấn 'Gửi hồ sơ bằng lái chờ xác thực' để hoàn tất!"
+          : "Đã tải xong ảnh mặt sau bằng lái."
+      );
     } catch (err) {
       setSaveMsg(err.message);
     } finally {
@@ -161,6 +180,12 @@ export default function CustomerPortalView({
     try {
       const uploaded = await api.uploadVehicleMedia(file);
       setProfileForm((prev) => ({ ...prev, avatar_url: uploaded.url }));
+      if (auth?.user_id) {
+        const fresh = await api.updateAvatar(auth.user_id, uploaded.url);
+        onProfileUpdated(fresh);
+      }
+      onRefresh?.();
+      setSaveMsg("✓ Đã lưu ảnh đại diện mới thành công (tự động đồng bộ trên toàn hệ thống)!");
     } catch (err) {
       setSaveMsg(err.message);
     } finally {
@@ -351,10 +376,29 @@ export default function CustomerPortalView({
           </button>
         </nav>
 
-        <div className="border-t border-slate-100 p-4">
+        <div className="m-3 space-y-2.5 rounded-2xl bg-[#f2f3ff] p-3.5 text-xs">
+          <div className="flex items-center gap-2.5">
+            {profileForm.avatar_url ? (
+              <img
+                src={profileForm.avatar_url}
+                alt={profileForm.full_name}
+                className="h-9 w-9 shrink-0 rounded-full border border-slate-200 object-cover"
+              />
+            ) : (
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#00236f] text-xs font-bold text-white">
+                {(profileForm.full_name || "K").charAt(0).toUpperCase()}
+              </div>
+            )}
+            <div className="min-w-0">
+              <div className="truncate font-bold text-[#131b2e]">{profileForm.full_name}</div>
+              <div className="truncate font-mono text-[11px] text-slate-500">
+                @{auth?.username || "khach"}
+              </div>
+            </div>
+          </div>
           <button
             onClick={onLogout}
-            className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
           >
             <LogOut className="h-4 w-4" /> Đăng xuất
           </button>
@@ -811,28 +855,42 @@ export default function CustomerPortalView({
                     {kycSignedLinks && (kycSignedLinks.license_front_url || kycSignedLinks.license_back_url) && (
                       <div className="mt-3 rounded-xl border border-sky-200 bg-white p-3 text-xs text-sky-900">
                         <div className="font-bold">
-                          Đường dẫn bảo mật tạm thời (tự động hết hạn sau {Math.round((kycSignedLinks.expires_in_seconds || 300) / 60)} phút):
+                          Ảnh bằng lái trong kho bảo mật (đường dẫn tự động hết hạn sau {Math.round((kycSignedLinks.expires_in_seconds || 300) / 60)} phút):
                         </div>
-                        <div className="mt-2 flex flex-wrap gap-3">
+                        <div className="mt-2.5 grid grid-cols-1 gap-3 sm:grid-cols-2">
                           {kycSignedLinks.license_front_url && (
-                            <a
-                              href={kycSignedLinks.license_front_url}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-1 rounded-lg bg-sky-50 px-3 py-1.5 font-bold text-[#00236f] hover:underline"
-                            >
-                              <ExternalLink className="h-3.5 w-3.5" /> Xem mặt trước bằng lái
-                            </a>
+                            <div className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50 p-2">
+                              <img
+                                src={kycSignedLinks.license_front_url}
+                                alt="Mặt trước bằng lái"
+                                className="h-36 w-full rounded-lg bg-white object-contain"
+                              />
+                              <a
+                                href={kycSignedLinks.license_front_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 font-bold text-[#00236f] hover:underline"
+                              >
+                                <ExternalLink className="h-3.5 w-3.5" /> Mở ảnh mặt trước ở tab mới
+                              </a>
+                            </div>
                           )}
                           {kycSignedLinks.license_back_url && (
-                            <a
-                              href={kycSignedLinks.license_back_url}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-1 rounded-lg bg-sky-50 px-3 py-1.5 font-bold text-[#00236f] hover:underline"
-                            >
-                              <ExternalLink className="h-3.5 w-3.5" /> Xem mặt sau bằng lái
-                            </a>
+                            <div className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50 p-2">
+                              <img
+                                src={kycSignedLinks.license_back_url}
+                                alt="Mặt sau bằng lái"
+                                className="h-36 w-full rounded-lg bg-white object-contain"
+                              />
+                              <a
+                                href={kycSignedLinks.license_back_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 font-bold text-[#00236f] hover:underline"
+                              >
+                                <ExternalLink className="h-3.5 w-3.5" /> Mở ảnh mặt sau ở tab mới
+                              </a>
+                            </div>
                           )}
                         </div>
                       </div>
@@ -885,9 +943,19 @@ export default function CustomerPortalView({
                           onChange={(e) => handleUploadLicensePhoto("FRONT", e.target.files?.[0])}
                           className="w-full rounded-xl border border-dashed border-slate-300 p-2 text-xs"
                         />
+                        {(licensePreviews.front ||
+                          (profileForm.license_front_url &&
+                            (profileForm.license_front_url.startsWith("data:image/") ||
+                              profileForm.license_front_url.startsWith("http")))) && (
+                          <img
+                            src={licensePreviews.front || profileForm.license_front_url}
+                            alt="Xem trước mặt trước bằng lái"
+                            className="mt-2 h-28 rounded-xl border bg-slate-50 object-contain"
+                          />
+                        )}
                         {profileForm.license_front_url && (
-                          <div className="mt-2 text-xs font-semibold text-emerald-700">
-                            ✓ Đã đính kèm ảnh mặt trước bằng lái trong kho bảo mật riêng tư
+                          <div className="mt-1.5 text-xs font-semibold text-emerald-700">
+                            ✓ Đã đính kèm ảnh mặt trước bằng lái
                           </div>
                         )}
                       </div>
@@ -902,9 +970,19 @@ export default function CustomerPortalView({
                           onChange={(e) => handleUploadLicensePhoto("BACK", e.target.files?.[0])}
                           className="w-full rounded-xl border border-dashed border-slate-300 p-2 text-xs"
                         />
+                        {(licensePreviews.back ||
+                          (profileForm.license_back_url &&
+                            (profileForm.license_back_url.startsWith("data:image/") ||
+                              profileForm.license_back_url.startsWith("http")))) && (
+                          <img
+                            src={licensePreviews.back || profileForm.license_back_url}
+                            alt="Xem trước mặt sau bằng lái"
+                            className="mt-2 h-28 rounded-xl border bg-slate-50 object-contain"
+                          />
+                        )}
                         {profileForm.license_back_url && (
-                          <div className="mt-2 text-xs font-semibold text-emerald-700">
-                            ✓ Đã đính kèm ảnh mặt sau bằng lái trong kho bảo mật riêng tư
+                          <div className="mt-1.5 text-xs font-semibold text-emerald-700">
+                            ✓ Đã đính kèm ảnh mặt sau bằng lái
                           </div>
                         )}
                       </div>
@@ -913,28 +991,42 @@ export default function CustomerPortalView({
                     {kycSignedLinks && (kycSignedLinks.license_front_url || kycSignedLinks.license_back_url) && (
                       <div className="mt-3 rounded-xl border border-sky-200 bg-sky-50/70 p-3 text-xs text-sky-900">
                         <div className="font-bold">
-                          Đường dẫn bảo mật tạm thời (tự động hết hạn sau {Math.round((kycSignedLinks.expires_in_seconds || 300) / 60)} phút):
+                          Ảnh bằng lái trong kho bảo mật (đường dẫn tự động hết hạn sau {Math.round((kycSignedLinks.expires_in_seconds || 300) / 60)} phút):
                         </div>
-                        <div className="mt-2 flex flex-wrap gap-3">
+                        <div className="mt-2.5 grid grid-cols-1 gap-3 sm:grid-cols-2">
                           {kycSignedLinks.license_front_url && (
-                            <a
-                              href={kycSignedLinks.license_front_url}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-1 rounded-lg bg-white px-3 py-1.5 font-bold text-[#00236f] shadow-2xs hover:underline"
-                            >
-                              <ExternalLink className="h-3.5 w-3.5" /> Xem mặt trước bằng lái
-                            </a>
+                            <div className="space-y-1.5 rounded-xl border border-slate-200 bg-white p-2">
+                              <img
+                                src={kycSignedLinks.license_front_url}
+                                alt="Mặt trước bằng lái"
+                                className="h-36 w-full rounded-lg bg-slate-50 object-contain"
+                              />
+                              <a
+                                href={kycSignedLinks.license_front_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 font-bold text-[#00236f] hover:underline"
+                              >
+                                <ExternalLink className="h-3.5 w-3.5" /> Mở mặt trước ở tab mới
+                              </a>
+                            </div>
                           )}
                           {kycSignedLinks.license_back_url && (
-                            <a
-                              href={kycSignedLinks.license_back_url}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-1 rounded-lg bg-white px-3 py-1.5 font-bold text-[#00236f] shadow-2xs hover:underline"
-                            >
-                              <ExternalLink className="h-3.5 w-3.5" /> Xem mặt sau bằng lái
-                            </a>
+                            <div className="space-y-1.5 rounded-xl border border-slate-200 bg-white p-2">
+                              <img
+                                src={kycSignedLinks.license_back_url}
+                                alt="Mặt sau bằng lái"
+                                className="h-36 w-full rounded-lg bg-slate-50 object-contain"
+                              />
+                              <a
+                                href={kycSignedLinks.license_back_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 font-bold text-[#00236f] hover:underline"
+                              >
+                                <ExternalLink className="h-3.5 w-3.5" /> Mở mặt sau ở tab mới
+                              </a>
+                            </div>
                           )}
                         </div>
                       </div>

@@ -85,9 +85,9 @@ class Vehicle(Base):
     features: Mapped[str] = mapped_column(
         Text, default="Bluetooth,Camera lùi,Cảm biến va chạm,Bản đồ,Thu phí không dừng ETC", nullable=False
     )
-    image_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    image_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     gallery_images: Mapped[Optional[str]] = mapped_column(Text, nullable=True)  # JSON array of image URLs
-    walkaround_video_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    walkaround_video_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     instant_book: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     no_collateral: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
@@ -140,6 +140,7 @@ class Vehicle(Base):
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, nullable=False)
 
+    driver: Mapped[Optional["DriverProfile"]] = relationship("DriverProfile", lazy="joined")
     contracts: Mapped[List["RentalContract"]] = relationship(back_populates="vehicle")
     state_logs: Mapped[List["VehicleStateLog"]] = relationship(
         back_populates="vehicle", order_by="desc(VehicleStateLog.created_at)"

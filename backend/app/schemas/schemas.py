@@ -270,6 +270,7 @@ class VehicleOut(BaseModel):
     driver_name: Optional[str]
     driver_phone: Optional[str]
     driver_id: Optional[int] = None
+    driver_avatar_url: Optional[str] = None
     owner_name: Optional[str] = None
     vehicle_address: Optional[str] = None
     daily_rate: float

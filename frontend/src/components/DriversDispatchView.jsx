@@ -395,15 +395,19 @@ export default function DriversDispatchView({ vehicles, contracts, onCheckoutCon
                       </td>
                       <td className="whitespace-nowrap px-4 py-3">
                         {signedKycMap[c.id] ? (
-                          <div className="flex items-center gap-1.5 text-xs">
+                          <div className="flex items-center gap-2 text-xs">
                             {signedKycMap[c.id].license_front_url && (
                               <a
                                 href={signedKycMap[c.id].license_front_url}
                                 target="_blank"
                                 rel="noreferrer"
-                                className="inline-flex items-center gap-1 rounded-lg bg-sky-50 px-2.5 py-1 font-bold text-[#00236f] hover:underline"
+                                title="Nhấn để phóng to mặt trước"
                               >
-                                <ExternalLink className="h-3 w-3" /> Mặt trước
+                                <img
+                                  src={signedKycMap[c.id].license_front_url}
+                                  alt="Mặt trước GPLX"
+                                  className="h-11 w-16 rounded-lg border bg-white object-cover shadow-2xs"
+                                />
                               </a>
                             )}
                             {signedKycMap[c.id].license_back_url && (
@@ -411,9 +415,13 @@ export default function DriversDispatchView({ vehicles, contracts, onCheckoutCon
                                 href={signedKycMap[c.id].license_back_url}
                                 target="_blank"
                                 rel="noreferrer"
-                                className="inline-flex items-center gap-1 rounded-lg bg-sky-50 px-2.5 py-1 font-bold text-[#00236f] hover:underline"
+                                title="Nhấn để phóng to mặt sau"
                               >
-                                <ExternalLink className="h-3 w-3" /> Mặt sau
+                                <img
+                                  src={signedKycMap[c.id].license_back_url}
+                                  alt="Mặt sau GPLX"
+                                  className="h-11 w-16 rounded-lg border bg-white object-cover shadow-2xs"
+                                />
                               </a>
                             )}
                           </div>

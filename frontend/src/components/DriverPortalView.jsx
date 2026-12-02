@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   AlertTriangle,
   Calendar,
@@ -118,6 +118,15 @@ export default function DriverPortalView({
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [profileMsg, setProfileMsg] = useState("");
 
+  useEffect(() => {
+    const latestAvatar = driver.avatar_url || auth?.avatar_url || "";
+    if (latestAvatar) {
+      setProfileForm((prev) =>
+        prev.avatar_url === latestAvatar ? prev : { ...prev, avatar_url: latestAvatar }
+      );
+    }
+  }, [driver.avatar_url, auth?.avatar_url]);
+
   const [vehicleForm, setVehicleForm] = useState({
     brand: "",
     model: "",
@@ -183,6 +192,12 @@ export default function DriverPortalView({
     try {
       const { url } = await api.uploadVehicleMedia(file);
       setProfileForm((prev) => ({ ...prev, avatar_url: url }));
+      if (auth?.user_id) {
+        const fresh = await api.updateAvatar(auth.user_id, url);
+        onProfileUpdated(fresh);
+      }
+      onRefresh?.();
+      setProfileMsg("✓ Đã lưu ảnh đại diện mới thành công (tự động đồng bộ trên toàn hệ thống)!");
     } catch (err) {
       setProfileMsg(err.message);
     } finally {
@@ -526,10 +541,29 @@ export default function DriverPortalView({
           </button>
         </nav>
 
-        <div className="border-t border-slate-100 p-4">
+        <div className="m-3 space-y-2.5 rounded-2xl bg-[#f2f3ff] p-3.5 text-xs">
+          <div className="flex items-center gap-2.5">
+            {profileForm.avatar_url ? (
+              <img
+                src={profileForm.avatar_url}
+                alt={profileForm.full_name}
+                className="h-9 w-9 shrink-0 rounded-full border border-slate-200 object-cover"
+              />
+            ) : (
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#00236f] text-xs font-bold text-white">
+                {(profileForm.full_name || "T").charAt(0).toUpperCase()}
+              </div>
+            )}
+            <div className="min-w-0">
+              <div className="truncate font-bold text-[#131b2e]">{profileForm.full_name}</div>
+              <div className="truncate font-mono text-[11px] text-slate-500">
+                @{auth?.username || "taixe"}
+              </div>
+            </div>
+          </div>
           <button
             onClick={onLogout}
-            className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
           >
             <LogOut className="h-4 w-4" /> Đăng xuất
           </button>

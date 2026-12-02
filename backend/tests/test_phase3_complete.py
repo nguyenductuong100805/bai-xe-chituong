@@ -751,3 +751,132 @@ def test_prevent_same_customer_or_same_driver_running_two_cars_simultaneously(ph
             )
         assert exc_same_driver.value.status_code == 409
         assert "Tài xế phụ trách xe này đang có lịch lái chuyến" in exc_same_driver.value.detail
+
+
+# =========================================================================================
+# 3.7 LƯU VĨNH VIỄN ẢNH BẰNG LÁI (KHÔNG DÙNG /TMP) & ĐỒNG BỘ AVATAR XUYÊN SUỐT KHI F5
+# =========================================================================================
+def test_durable_kyc_upload_and_cross_table_avatar_sync(phase3_db):
+    import base64
+    from app.routers.auth import (
+        AvatarUpdateRequest,
+        KycDocumentUploadRequest,
+        get_profile,
+        register_customer,
+        register_driver,
+        update_user_avatar,
+        upload_kyc_private_document,
+        view_kyc_document_by_signed_token,
+    )
+    from app.schemas.schemas import DriverRegisterRequest, ReviewCreate
+
+    with phase3_db() as db:
+        # 1. Đăng ký khách hàng & tải ảnh bằng lái -> lưu dạng bền vững, xem qua Signed Token trả đúng byte ảnh
+        cust_auth = register_customer(
+            CustomerRegisterRequest(
+                username="khach_avt",
+                password="password123",
+                full_name="Khách Kiểm Tra Avatar",
+                phone="0977123456",
+                id_card="079205123789",
+            ),
+            db=db,
+        )
+        p_cust = Principal(
+            user_id=cust_auth.user_id,
+            username=cust_auth.username,
+            role="CUSTOMER",
+            customer_id=cust_auth.customer.id,
+        )
+
+        sample_jpeg_bytes = b"\xff\xd8\xff\xe0JFIF_TEST_LICENSE_IMAGE"
+        sample_b64 = "data:image/jpeg;base64," + base64.b64encode(sample_jpeg_bytes).decode("ascii")
+
+        uploaded_kyc = upload_kyc_private_document(
+            KycDocumentUploadRequest(filename="gplx_front.jpg", content_base64=sample_b64),
+            principal=p_cust,
+        )
+        assert uploaded_kyc["storage_ref"].startswith("data:image/jpeg;base64,")
+
+        LicenseService(db).submit_license_for_verification(
+            customer_id=cust_auth.customer.id,
+            driver_license_number="790123987654",
+            license_class="B",
+            license_front_url=uploaded_kyc["storage_ref"],
+        )
+
+        signed_tok = create_kyc_view_token(customer_id=cust_auth.customer.id, side="front", ttl_seconds=300)
+        img_resp = view_kyc_document_by_signed_token(token=signed_tok, db=db)
+        assert img_resp.status_code == 200
+        assert img_resp.media_type == "image/jpeg"
+        assert img_resp.body == sample_jpeg_bytes
+
+        # 2. Đăng ký tài xế, tạo xe & khách để lại nhận xét -> Đổi Avatar đồng bộ mọi nơi & giữ nguyên sau khi F5 (get_profile)
+        drv_auth = register_driver(
+            DriverRegisterRequest(
+                username="taixe_avt",
+                password="password123",
+                full_name="Tài Xế Avatar",
+                phone="0977654321",
+                id_card="079205987123",
+                license_class="B",
+            ),
+            db=db,
+        )
+        car = VehicleService(db).create_vehicle(
+            VehicleCreate(
+                license_plate="51H-555.66",
+                brand="Toyota",
+                model="Camry",
+                year=2025,
+                seats=5,
+                rental_type=RentalType.WITH_DRIVER,
+                driver_id=drv_auth.driver.id,
+                daily_rate=1_400_000,
+                monthly_rate=28_000_000,
+            )
+        )
+        VehicleService(db).add_review(
+            car.id,
+            ReviewCreate(
+                author_name=cust_auth.full_name,
+                author_username=cust_auth.username,
+                rating=5,
+                comment="Xe rất sạch và êm!",
+            ),
+        )
+
+        # Khách đổi avatar -> lưu ngay vào user_accounts, customers VÀ cập nhật cả nhận xét cũ!
+        new_cust_avt = "https://example.com/avatars/khach_new.jpg"
+        updated_cust = update_user_avatar(
+            user_id=cust_auth.user_id,
+            payload=AvatarUpdateRequest(avatar_url=new_cust_avt),
+            principal=p_cust,
+            db=db,
+        )
+        assert updated_cust.avatar_url == new_cust_avt
+        assert updated_cust.customer.avatar_url == new_cust_avt
+
+        # Mô phỏng F5 (gọi lại get_profile) -> Avatar vẫn giữ nguyên 100%
+        refreshed_cust = get_profile(user_id=cust_auth.user_id, principal=p_cust, db=db)
+        assert refreshed_cust.avatar_url == new_cust_avt
+        assert refreshed_cust.customer.avatar_url == new_cust_avt
+
+        # Tài xế đổi avatar -> xe của tài xế cũng tự động có driver_avatar_url mới
+        p_drv = Principal(
+            user_id=drv_auth.user_id,
+            username=drv_auth.username,
+            role="DRIVER",
+            driver_id=drv_auth.driver.id,
+        )
+        new_drv_avt = "https://example.com/avatars/taixe_new.jpg"
+        update_user_avatar(
+            user_id=drv_auth.user_id,
+            payload=AvatarUpdateRequest(avatar_url=new_drv_avt),
+            principal=p_drv,
+            db=db,
+        )
+        detail = VehicleService(db).get_vehicle_detail(car.id)
+        sanitized_detail = sanitize_vehicle_out(detail, p_cust, is_detail=True)
+        assert sanitized_detail.driver_avatar_url == new_drv_avt
+        assert sanitized_detail.reviews[0].author_avatar_url == new_cust_avt

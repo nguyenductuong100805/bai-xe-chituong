@@ -82,18 +82,18 @@ export default function App() {
     [storageKey]
   );
 
-  // Tự động cấp mã xác thực phiên nếu dữ liệu lưu cũ chưa có access_token
+  // Luôn đồng bộ hồ sơ & ảnh đại diện mới nhất từ CSDL mỗi khi tải trang (F5)
   useEffect(() => {
-    if (!auth?.user_id || auth?.access_token) return;
+    if (!auth?.user_id) return;
     api
       .getProfile(auth.user_id)
       .then((fresh) => {
-        if (fresh?.access_token) {
+        if (fresh?.user_id) {
           handleLoginSuccess(fresh);
         }
       })
       .catch(() => {});
-  }, [auth?.user_id, auth?.access_token, handleLoginSuccess]);
+  }, [auth?.user_id, handleLoginSuccess]);
 
   const loadAll = useCallback(async () => {
     if (!auth) return;
@@ -177,6 +177,18 @@ export default function App() {
     /Nhà Xe Chí Tường/gi,
     "Bãi Xe Chí Tường"
   );
+
+  const handleAdminAvatarUpload = async (file) => {
+    if (!file || !auth?.user_id) return;
+    try {
+      const uploaded = await api.uploadVehicleMedia(file);
+      const fresh = await api.updateAvatar(auth.user_id, uploaded.url);
+      handleLoginSuccess(fresh);
+      loadAll();
+    } catch (err) {
+      window.alert(err.message);
+    }
+  };
 
   return (
     <div className="flex min-h-screen bg-[#faf8ff] text-[#131b2e]">
@@ -262,16 +274,27 @@ export default function App() {
 
         <div className="m-3 space-y-2.5 rounded-2xl bg-[#f2f3ff] p-3.5 text-xs">
           <div className="flex items-center gap-2.5">
-            {auth.avatar_url ? (
-              <img src={auth.avatar_url} alt={auth.username} className="h-9 w-9 rounded-full border object-cover" />
-            ) : (
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#00236f] text-xs font-bold text-white">
-                {(auth.full_name || auth.username || "AD").slice(0, 2).toUpperCase()}
-              </div>
-            )}
+            <label
+              title="Nhấn vào ảnh để đổi ảnh đại diện Quản trị viên"
+              className="relative shrink-0 cursor-pointer"
+            >
+              {auth.avatar_url ? (
+                <img src={auth.avatar_url} alt={auth.username} className="h-10 w-10 rounded-full border border-slate-200 object-cover" />
+              ) : (
+                <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#00236f] text-xs font-bold text-white">
+                  {(adminDisplayName || auth.username || "AD").slice(0, 2).toUpperCase()}
+                </div>
+              )}
+              <input
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => handleAdminAvatarUpload(e.target.files?.[0])}
+              />
+            </label>
             <div className="min-w-0">
               <div className="truncate font-bold text-[#131b2e]">{adminDisplayName}</div>
-              <div className="truncate text-[11px] text-slate-500">@{auth.username}</div>
+              <div className="truncate text-[11px] text-slate-500">@{auth.username} • Bấm ảnh để đổi</div>
             </div>
           </div>
           <button

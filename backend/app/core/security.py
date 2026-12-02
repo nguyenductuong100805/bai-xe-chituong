@@ -283,6 +283,8 @@ def sanitize_vehicle_out(
     )
     base_model = VehicleDetailOut.model_validate(vehicle) if is_detail else VehicleOut.model_validate(vehicle)
     data = base_model.model_dump()
+    if getattr(vehicle, "driver", None) and getattr(vehicle.driver, "avatar_url", None):
+        data["driver_avatar_url"] = vehicle.driver.avatar_url
     if extra_detail and is_detail:
         data.update(extra_detail)
     if not is_owner_or_admin:
@@ -347,19 +349,23 @@ def sanitize_contract_out(
                 if data["customer"].get("driver_license"):
                     data["customer"]["driver_license"] = mask_identifier(data["customer"].get("driver_license"))
 
-    if data.get("vehicle") and not is_unlocked:
-        is_vehicle_owner = bool(
-            principal
-            and principal.role == "DRIVER"
-            and contract.vehicle
-            and contract.vehicle.driver_id is not None
-            and principal.driver_id == contract.vehicle.driver_id
-        )
-        if not is_vehicle_owner:
-            if data["vehicle"].get("driver_phone"):
-                data["vehicle"]["driver_phone"] = mask_phone(data["vehicle"]["driver_phone"])
-            if data["vehicle"].get("vehicle_address"):
-                data["vehicle"]["vehicle_address"] = MASKED_ADDRESS_MESSAGE
+    if data.get("vehicle"):
+        if getattr(contract, "vehicle", None) and getattr(contract.vehicle, "driver", None):
+            if contract.vehicle.driver.avatar_url:
+                data["vehicle"]["driver_avatar_url"] = contract.vehicle.driver.avatar_url
+        if not is_unlocked:
+            is_vehicle_owner = bool(
+                principal
+                and principal.role == "DRIVER"
+                and contract.vehicle
+                and contract.vehicle.driver_id is not None
+                and principal.driver_id == contract.vehicle.driver_id
+            )
+            if not is_vehicle_owner:
+                if data["vehicle"].get("driver_phone"):
+                    data["vehicle"]["driver_phone"] = mask_phone(data["vehicle"]["driver_phone"])
+                if data["vehicle"].get("vehicle_address"):
+                    data["vehicle"]["vehicle_address"] = MASKED_ADDRESS_MESSAGE
 
     # Điền thêm thông tin phụ trợ dễ đọc cho danh sách sự cố trên hợp đồng
     if data.get("incidents"):

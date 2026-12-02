@@ -66,6 +66,10 @@ class KycDocumentUploadRequest(BaseModel):
     content_base64: str
 
 
+class AvatarUpdateRequest(BaseModel):
+    avatar_url: Optional[str] = None
+
+
 def ensure_admin_account(db: Session) -> None:
     if not ADMIN_USERNAME or not ADMIN_PASSWORD:
         return
@@ -303,14 +307,12 @@ def update_profile(
     with transaction_scope(db):
         user.full_name = payload.full_name
         if payload.avatar_url is not None:
-            user.avatar_url = payload.avatar_url or None
+            dal.sync_avatar_across_records(user, payload.avatar_url)
         dal.update(user)
         if user.role == "CUSTOMER" and user.customer_id:
             c: Optional[Customer] = dal.get_customer_by_id(user.customer_id)
             if c:
                 c.full_name = payload.full_name
-                if payload.avatar_url is not None:
-                    c.avatar_url = payload.avatar_url or None
                 c.date_of_birth = payload.date_of_birth
                 c.phone = payload.phone
                 c.email = payload.email
@@ -340,8 +342,6 @@ def update_profile(
             d: Optional[DriverProfile] = dal.get_driver_by_id(user.driver_id)
             if d:
                 d.full_name = payload.full_name
-                if payload.avatar_url is not None:
-                    d.avatar_url = payload.avatar_url or None
                 d.date_of_birth = payload.date_of_birth
                 d.phone = payload.phone
                 d.email = payload.email
@@ -360,6 +360,27 @@ def update_profile(
                 if payload.payment_qr_url is not None:
                     d.payment_qr_url = payload.payment_qr_url
                 dal.update_driver(d)
+    return _build_auth_response(dal, user)
+
+
+@router.patch("/profile/{user_id}/avatar", response_model=AuthResponse)
+def update_user_avatar(
+    user_id: int,
+    payload: AvatarUpdateRequest,
+    principal: Optional[Principal] = Depends(get_optional_principal),
+    db: Session = Depends(get_db),
+):
+    """Lưu ngay lập tức và đồng bộ ảnh đại diện trên toàn bộ bảng tài khoản, hồ sơ và nhận xét."""
+    if principal is not None and principal.role != "ADMIN" and principal.user_id != user_id:
+        raise HTTPException(status_code=403, detail="Bạn không có quyền đổi ảnh đại diện của tài khoản khác.")
+
+    dal = AuthDAL(db)
+    user = dal.get_by_id(user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="Không tìm thấy thông tin tài khoản.")
+
+    with transaction_scope(db):
+        dal.sync_avatar_across_records(user, payload.avatar_url)
     return _build_auth_response(dal, user)
 
 
@@ -408,9 +429,10 @@ def upload_kyc_private_document(
         except Exception:
             pass
 
-    local_file = f"{uuid.uuid4().hex}{ext}"
-    (PRIVATE_KYC_DIR / local_file).write_bytes(binary)
-    return {"storage_ref": f"kyc-local://{local_file}"}
+    # Lưu trữ bền vững trực tiếp trong cột TEXT của CSDL (không dùng /tmp tạm thời trên Serverless)
+    # Dữ liệu này bị ẩn khỏi mọi API danh sách và chỉ giải mã khi truy cập qua Signed URL có thời hạn.
+    clean_b64 = base64.b64encode(binary).decode("ascii")
+    return {"storage_ref": f"data:{mime_type};base64,{clean_b64}"}
 
 
 @router.get("/customers/{customer_id}/kyc-signed-urls", response_model=KycSignedUrlsOut)
@@ -469,13 +491,25 @@ def view_kyc_document_by_signed_token(
     if not raw_url:
         raise HTTPException(status_code=404, detail="Hồ sơ này chưa tải lên mặt ảnh giấy tờ tương ứng.")
 
-    if raw_url.startswith("kyc-local://"):
-        fname = Path(raw_url.replace("kyc-local://", "", 1)).name
-        fpath = PRIVATE_KYC_DIR / fname
-        if not fpath.exists():
-            raise HTTPException(status_code=404, detail="Tệp ảnh giấy tờ không còn tồn tại trên máy chủ.")
-        mime = mimetypes.guess_type(fname)[0] or "image/jpeg"
-        return Response(content=fpath.read_bytes(), media_type=mime)
+    if raw_url.startswith("supabase://") and SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY:
+        without_scheme = raw_url.replace("supabase://", "", 1)
+        bucket, _, obj_path = without_scheme.partition("/")
+        encoded_obj = "/".join(urllib.parse.quote(p, safe="") for p in obj_path.split("/"))
+        download_url = f"{SUPABASE_URL}/storage/v1/object/{bucket}/{encoded_obj}"
+        req = urllib.request.Request(
+            download_url,
+            method="GET",
+            headers={
+                "apikey": SUPABASE_SERVICE_ROLE_KEY,
+                "Authorization": f"Bearer {SUPABASE_SERVICE_ROLE_KEY}",
+            },
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                mime = resp.headers.get("Content-Type") or "image/jpeg"
+                return Response(content=resp.read(), media_type=mime)
+        except Exception as exc:
+            raise HTTPException(status_code=404, detail="Không thể tải tệp ảnh giấy tờ từ kho bảo mật.") from exc
 
     if raw_url.startswith("data:image/"):
         header, b64_part = raw_url.split(",", 1)
@@ -484,6 +518,17 @@ def view_kyc_document_by_signed_token(
 
     if raw_url.startswith("http://") or raw_url.startswith("https://"):
         return RedirectResponse(url=raw_url, status_code=302)
+
+    if raw_url.startswith("kyc-local://"):
+        fname = Path(raw_url.replace("kyc-local://", "", 1)).name
+        fpath = PRIVATE_KYC_DIR / fname
+        if not fpath.exists():
+            raise HTTPException(
+                status_code=404,
+                detail="Ảnh bằng lái này được tải lên từ phiên tạm trước đó. Vui lòng chọn tải lại ảnh bằng lái 1 lần để lưu vĩnh viễn.",
+            )
+        mime = mimetypes.guess_type(fname)[0] or "image/jpeg"
+        return Response(content=fpath.read_bytes(), media_type=mime)
 
     raise HTTPException(status_code=404, detail="Không thể mở tệp ảnh giấy tờ này.")
 

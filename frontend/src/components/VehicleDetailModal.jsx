@@ -323,7 +323,15 @@ export default function VehicleDetailModal({
             {detail.owner_metrics && (
               <div className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4">
                 <h4 className="mb-2.5 flex items-center gap-2 text-sm font-bold text-emerald-900">
-                  <Star className="h-4 w-4 fill-amber-400 text-amber-500" />
+                  {detail.driver_avatar_url ? (
+                    <img
+                      src={detail.driver_avatar_url}
+                      alt={detail.owner_name || detail.driver_name}
+                      className="h-7 w-7 rounded-full border border-emerald-300 object-cover"
+                    />
+                  ) : (
+                    <Star className="h-4 w-4 fill-amber-400 text-amber-500" />
+                  )}
                   Uy tín Chủ xe ({detail.owner_name || detail.driver_name || "Đối tác Bãi Xe Chí Tường"})
                 </h4>
                 <div className="grid grid-cols-2 gap-2.5 text-xs sm:grid-cols-3">

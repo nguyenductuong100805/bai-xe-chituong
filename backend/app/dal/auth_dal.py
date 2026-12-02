@@ -1,10 +1,10 @@
 from typing import List, Optional
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.dal.base_dal import BaseDAL
-from app.models.entities import Customer, DriverProfile, RentalContract, UserAccount, Vehicle
+from app.models.entities import Customer, DriverProfile, RentalContract, Review, UserAccount, Vehicle
 from app.models.enums import ContractStatus
 
 CONFIRMED_AND_BEYOND_FOR_KYC = (
@@ -112,6 +112,38 @@ class AuthDAL(BaseDAL[UserAccount]):
     def list_drivers_desc(self) -> List[DriverProfile]:
         stmt = select(DriverProfile).order_by(DriverProfile.id.desc())
         return list(self.db.execute(stmt).scalars().all())
+
+    def sync_avatar_across_records(self, user: UserAccount, avatar_url: Optional[str]) -> None:
+        """
+        Đồng bộ ảnh đại diện xuyên suốt:
+        - user_accounts.avatar_url
+        - customers.avatar_url (nếu là khách hàng)
+        - driver_profiles.avatar_url (nếu là tài xế / chủ xe)
+        - reviews.author_avatar_url (mọi nhận xét cũ của tài khoản này)
+        """
+        clean_avatar = avatar_url.strip() if avatar_url and avatar_url.strip() else None
+        user.avatar_url = clean_avatar
+        self.db.add(user)
+
+        if user.customer_id:
+            cust = self.get_customer_by_id(user.customer_id)
+            if cust:
+                cust.avatar_url = clean_avatar
+                self.db.add(cust)
+
+        if user.driver_id:
+            drv = self.get_driver_by_id(user.driver_id)
+            if drv:
+                drv.avatar_url = clean_avatar
+                self.db.add(drv)
+
+        if user.username:
+            self.db.execute(
+                update(Review)
+                .where(Review.author_username == user.username)
+                .values(author_avatar_url=clean_avatar)
+            )
+        self.db.flush()
 
     def driver_has_confirmed_contract_with_customer(self, driver_id: int, customer_id: int) -> bool:
         """

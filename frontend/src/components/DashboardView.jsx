@@ -400,8 +400,19 @@ export default function DashboardView({
                       {c.contract_code}
                     </td>
                     <td className="px-4 py-3">
-                      <div className="font-semibold text-slate-900">{c.customer?.full_name}</div>
-                      <div className="text-xs text-slate-500">{c.customer?.phone}</div>
+                      <div className="flex items-center gap-2.5">
+                        {c.customer?.avatar_url ? (
+                          <img
+                            src={c.customer.avatar_url}
+                            alt={c.customer.full_name}
+                            className="h-7 w-7 shrink-0 rounded-full border border-slate-200 object-cover"
+                          />
+                        ) : null}
+                        <div>
+                          <div className="font-semibold text-slate-900">{c.customer?.full_name}</div>
+                          <div className="text-xs text-slate-500">{c.customer?.phone}</div>
+                        </div>
+                      </div>
                     </td>
                     <td className="px-4 py-3">
                       <div className="font-semibold text-slate-900">

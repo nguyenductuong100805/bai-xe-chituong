@@ -25,6 +25,10 @@ ALTER TABLE public.rental_contracts
     ADD COLUMN IF NOT EXISTS overnight_fee DOUBLE PRECISION NOT NULL DEFAULT 0.0;
 
 -- 3. Bổ sung ảnh đại diện (avatar_url) cho tài khoản, khách hàng, tài xế & tài khoản người đánh giá (reviews)
+ALTER TABLE public.vehicles
+    ALTER COLUMN image_url TYPE TEXT,
+    ALTER COLUMN walkaround_video_url TYPE TEXT;
+
 ALTER TABLE public.user_accounts
     ADD COLUMN IF NOT EXISTS avatar_url TEXT NULL;
 
@@ -37,6 +41,32 @@ ALTER TABLE public.driver_profiles
 ALTER TABLE public.reviews
     ADD COLUMN IF NOT EXISTS author_username VARCHAR(60) NULL,
     ADD COLUMN IF NOT EXISTS author_avatar_url TEXT NULL;
+
+-- Đồng bộ chéo avatar_url giữa user_accounts <-> customers / driver_profiles / reviews nếu có sẵn
+UPDATE public.customers c
+SET avatar_url = u.avatar_url
+FROM public.user_accounts u
+WHERE u.customer_id = c.id AND c.avatar_url IS NULL AND u.avatar_url IS NOT NULL;
+
+UPDATE public.driver_profiles d
+SET avatar_url = u.avatar_url
+FROM public.user_accounts u
+WHERE u.driver_id = d.id AND d.avatar_url IS NULL AND u.avatar_url IS NOT NULL;
+
+UPDATE public.user_accounts u
+SET avatar_url = c.avatar_url
+FROM public.customers c
+WHERE u.customer_id = c.id AND u.avatar_url IS NULL AND c.avatar_url IS NOT NULL;
+
+UPDATE public.user_accounts u
+SET avatar_url = d.avatar_url
+FROM public.driver_profiles d
+WHERE u.driver_id = d.id AND u.avatar_url IS NULL AND d.avatar_url IS NOT NULL;
+
+UPDATE public.reviews r
+SET author_avatar_url = u.avatar_url
+FROM public.user_accounts u
+WHERE r.author_username = u.username AND u.avatar_url IS NOT NULL;
 
 -- 4. Tạo bảng quản lý Sự cố & Tranh chấp (incidents)
 CREATE TABLE IF NOT EXISTS public.incidents (

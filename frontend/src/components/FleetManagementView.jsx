@@ -360,12 +360,23 @@ export default function FleetManagementView({
                       </td>
 
                       <td className="px-4 py-3 text-xs text-slate-600">
-                        <div className="font-semibold text-slate-900">
-                          {v.owner_name || v.driver_name || "Bãi Xe Chí Tường"}
-                        </div>
-                        <div className="text-[11px] text-slate-500">
-                          {v.driver_phone ? `${v.driver_phone} • ` : ""}
-                          {v.location_district}, {v.location_city}
+                        <div className="flex items-center gap-2">
+                          {v.driver_avatar_url ? (
+                            <img
+                              src={v.driver_avatar_url}
+                              alt={v.owner_name || v.driver_name || "Chủ xe"}
+                              className="h-7 w-7 shrink-0 rounded-full border border-slate-200 object-cover"
+                            />
+                          ) : null}
+                          <div>
+                            <div className="font-semibold text-slate-900">
+                              {v.owner_name || v.driver_name || "Bãi Xe Chí Tường"}
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              {v.driver_phone ? `${v.driver_phone} • ` : ""}
+                              {v.location_district}, {v.location_city}
+                            </div>
+                          </div>
                         </div>
                       </td>
 
