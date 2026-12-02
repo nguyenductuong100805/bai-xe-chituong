@@ -265,14 +265,15 @@ export default function DriverPortalView({
     }
   };
 
-  const handleLicenseUpload = (e) => {
+  const handleLicenseUpload = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      setProfileForm((prev) => ({ ...prev, license_image_url: reader.result }));
-    };
-    reader.readAsDataURL(file);
+    try {
+      const { url } = await api.uploadVehicleMedia(file);
+      setProfileForm((prev) => ({ ...prev, license_image_url: url }));
+    } catch (err) {
+      setProfileMsg(err.message);
+    }
   };
 
   const handleSaveProfile = async (e) => {

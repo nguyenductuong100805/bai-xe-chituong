@@ -14,6 +14,7 @@ export default function AuthPage({ isAdminRoute = false, onLoginSuccess }) {
   const [mode, setMode] = useState("LOGIN"); // LOGIN | REGISTER
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [uploadingLicense, setUploadingLicense] = useState(false);
 
   const [loginForm, setLoginForm] = useState({ username: "", password: "" });
 
@@ -51,14 +52,19 @@ export default function AuthPage({ isAdminRoute = false, onLoginSuccess }) {
     }
   };
 
-  const handleLicenseImageUpload = (e) => {
+  const handleLicenseImageUpload = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      setDriverReg((prev) => ({ ...prev, license_image_url: reader.result }));
-    };
-    reader.readAsDataURL(file);
+    setError("");
+    setUploadingLicense(true);
+    try {
+      const { url } = await api.uploadVehicleMedia(file);
+      setDriverReg((prev) => ({ ...prev, license_image_url: url }));
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setUploadingLicense(false);
+    }
   };
 
   const handleSubmit = async (e) => {
@@ -74,11 +80,23 @@ export default function AuthPage({ isAdminRoute = false, onLoginSuccess }) {
           role,
         });
       } else if (role === "CUSTOMER") {
+        if (customerReg.id_card.trim().length < 6) {
+          throw new Error("Số CCCD / CMND phải có ít nhất 6 ký tự (chuẩn 9 hoặc 12 chữ số).");
+        }
+        if (customerReg.phone.trim().length < 8) {
+          throw new Error("Số điện thoại phải có ít nhất 8 chữ số.");
+        }
         res = await api.registerCustomer({
           ...customerReg,
           date_of_birth: customerReg.date_of_birth || null,
         });
       } else {
+        if (driverReg.id_card.trim().length < 6) {
+          throw new Error("Số CCCD phải có ít nhất 6 ký tự (chuẩn 9 hoặc 12 chữ số).");
+        }
+        if (driverReg.phone.trim().length < 8) {
+          throw new Error("Số điện thoại phải có ít nhất 8 chữ số.");
+        }
         res = await api.registerDriver({
           ...driverReg,
           date_of_birth: driverReg.date_of_birth || null,
@@ -331,7 +349,8 @@ export default function AuthPage({ isAdminRoute = false, onLoginSuccess }) {
                 />
                 <input
                   required
-                  placeholder="Số CCCD *"
+                  minLength={6}
+                  placeholder="Số CCCD * (9 hoặc 12 chữ số)"
                   className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
                   value={driverReg.id_card}
                   onChange={(e) => setDriverReg({ ...driverReg, id_card: e.target.value })}
@@ -356,6 +375,7 @@ export default function AuthPage({ isAdminRoute = false, onLoginSuccess }) {
                 <div className="sm:col-span-2">
                   <label className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-slate-600">
                     <Upload className="h-3.5 w-3.5" /> Ảnh bằng lái xe (Upload ảnh)
+                    {uploadingLicense && <span className="text-blue-600">(Đang tải ảnh...)</span>}
                   </label>
                   <input
                     type="file"
@@ -376,7 +396,7 @@ export default function AuthPage({ isAdminRoute = false, onLoginSuccess }) {
 
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || uploadingLicense}
               className="w-full rounded-xl bg-[#00236f] py-3 text-sm font-bold text-white shadow-sm hover:bg-[#1e3a8a] disabled:opacity-50"
             >
               {loading

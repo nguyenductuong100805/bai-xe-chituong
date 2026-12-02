@@ -3,6 +3,49 @@ const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
 const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
 const SUPABASE_BUCKET = "vehicle-media";
 
+const FIELD_LABELS_VI = {
+  username: "Tên đăng nhập",
+  password: "Mật khẩu",
+  full_name: "Họ và tên",
+  phone: "Số điện thoại",
+  customer_phone: "Số điện thoại",
+  id_card: "Số CCCD / CMND",
+  customer_id_card: "Số CCCD / CMND",
+  driver_license: "Số GPLX",
+  license_plate: "Biển số xe",
+  reason: "Lý do",
+  comment: "Nhận xét",
+  message: "Nội dung tin nhắn",
+};
+
+function formatApiErrorDetail(detail, status) {
+  if (!detail) return `Lỗi HTTP ${status}`;
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail)) {
+    return detail
+      .map((item) => {
+        if (typeof item === "string") return item;
+        const rawField = Array.isArray(item?.loc) ? item.loc[item.loc.length - 1] : "";
+        const fieldVi = FIELD_LABELS_VI[rawField] || rawField;
+        let msg = item?.msg || "Dữ liệu không hợp lệ";
+        const minMatch = msg.match(/at least (\d+) character/i);
+        if (minMatch) {
+          msg = `phải có ít nhất ${minMatch[1]} ký tự`;
+        } else if (/field required/i.test(msg)) {
+          msg = "không được để trống";
+        } else if (/greater than/i.test(msg)) {
+          msg = "giá trị phải lớn hơn mức tối thiểu";
+        }
+        return fieldVi ? `${fieldVi}: ${msg}` : msg;
+      })
+      .join(" • ");
+  }
+  if (typeof detail === "object") {
+    return detail.message || detail.error || JSON.stringify(detail);
+  }
+  return String(detail);
+}
+
 async function request(path, options = {}) {
   const res = await fetch(`${API_BASE}${path}`, {
     headers: { "Content-Type": "application/json", ...(options.headers || {}) },
@@ -16,7 +59,7 @@ async function request(path, options = {}) {
     data = { detail: res.status === 413 ? "File vượt quá giới hạn 4.5MB của Vercel Serverless." : text };
   }
   if (!res.ok) {
-    throw new Error(data.detail || `Lỗi HTTP ${res.status}`);
+    throw new Error(formatApiErrorDetail(data.detail, res.status));
   }
   return data;
 }
