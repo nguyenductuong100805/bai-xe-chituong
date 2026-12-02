@@ -448,20 +448,12 @@ export default function FleetManagementView({
                           )}
 
                           {v.status === "AVAILABLE" && listingKey === "APPROVED" && (
-                            <>
-                              <button
-                                onClick={() => onBookVehicle(v)}
-                                className="rounded-lg bg-[#00236f] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1e3a8a]"
-                              >
-                                Lập đơn
-                              </button>
-                              <button
-                                onClick={() => handleSendMaintenance(v)}
-                                className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100"
-                              >
-                                Bảo dưỡng
-                              </button>
-                            </>
+                            <button
+                              onClick={() => handleSendMaintenance(v)}
+                              className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100"
+                            >
+                              Bảo dưỡng
+                            </button>
                           )}
 
                           {v.status === "MAINTENANCE" && (

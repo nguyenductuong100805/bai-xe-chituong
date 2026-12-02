@@ -10,7 +10,6 @@ import {
   MapPin,
   Menu,
   MessageSquare,
-  Plus,
   Search,
   Users,
   X,
@@ -18,7 +17,6 @@ import {
 import { api } from "./api/client";
 import AdminIncidentsView from "./components/AdminIncidentsView";
 import AuthPage from "./components/AuthPage";
-import BookingModal from "./components/BookingModal";
 import CalendarBoard from "./components/CalendarBoard";
 import ContractsWorkspaceView from "./components/ContractsWorkspaceView";
 import CustomerPortalView from "./components/CustomerPortalView";
@@ -74,7 +72,6 @@ export default function App() {
   const [messagesSummary, setMessagesSummary] = useState({});
 
   const [detailVehicleId, setDetailVehicleId] = useState(null);
-  const [bookingTarget, setBookingTarget] = useState(null);
   const [checkoutContract, setCheckoutContract] = useState(null);
 
   const handleLoginSuccess = useCallback(
@@ -176,19 +173,10 @@ export default function App() {
     return true;
   });
 
-  const handleQuickNewBooking = () => {
-    const firstAvailable =
-      filteredVehicles.find((v) => v.status === "AVAILABLE") ||
-      vehicles.find((v) => v.status === "AVAILABLE");
-    if (firstAvailable) {
-      setBookingTarget({
-        vehicle: firstAvailable,
-        initialDate: new Date().toISOString().slice(0, 10),
-      });
-    } else {
-      alert("Hiện tại tất cả xe đều đang phục vụ khách hoặc bảo dưỡng, chưa có xe trống để tạo đơn mới.");
-    }
-  };
+  const adminDisplayName = (auth.full_name || "Quản trị viên").replace(
+    /Nhà Xe Chí Tường/gi,
+    "Bãi Xe Chí Tường"
+  );
 
   return (
     <div className="flex min-h-screen bg-[#faf8ff] text-[#131b2e]">
@@ -282,7 +270,7 @@ export default function App() {
               </div>
             )}
             <div className="min-w-0">
-              <div className="truncate font-bold text-[#131b2e]">{auth.full_name || "Quản trị viên"}</div>
+              <div className="truncate font-bold text-[#131b2e]">{adminDisplayName}</div>
               <div className="truncate text-[11px] text-slate-500">@{auth.username}</div>
             </div>
           </div>
@@ -318,13 +306,6 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-3">
-            <button
-              onClick={handleQuickNewBooking}
-              className="flex items-center gap-1.5 whitespace-nowrap rounded-xl bg-[#00236f] px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-[#1e3a8a]"
-            >
-              <Plus className="h-4 w-4" /> Tạo đơn thuê mới
-            </button>
-
             <NotificationBell role="ADMIN" />
 
             <div className="hidden items-center gap-2.5 border-l border-slate-200 pl-3 sm:flex">
@@ -350,7 +331,6 @@ export default function App() {
               vehicles={filteredVehicles}
               contracts={contracts}
               onRefresh={loadAll}
-              onOpenNewBooking={handleQuickNewBooking}
               onCheckoutContract={(c) => setCheckoutContract(c)}
               onNavigate={setActiveTab}
             />
@@ -361,12 +341,6 @@ export default function App() {
               vehicles={filteredVehicles}
               onRefresh={loadAll}
               onViewDetail={(id) => setDetailVehicleId(id)}
-              onBookVehicle={(vehicle) =>
-                setBookingTarget({
-                  vehicle,
-                  initialDate: new Date().toISOString().slice(0, 10),
-                })
-              }
             />
           )}
 
@@ -375,7 +349,6 @@ export default function App() {
               contracts={contracts}
               onRefresh={loadAll}
               onReturnCheckout={(c) => setCheckoutContract(c)}
-              onOpenNewBooking={handleQuickNewBooking}
             />
           )}
 
@@ -388,7 +361,7 @@ export default function App() {
               contracts={contracts}
               messagesSummary={messagesSummary}
               actorRole="ADMIN"
-              actorName={auth.full_name || "Ban quản trị Bãi Xe Chí Tường"}
+              actorName={adminDisplayName}
               onRefresh={loadAll}
             />
           )}
@@ -405,9 +378,6 @@ export default function App() {
             <CalendarBoard
               vehicles={filteredVehicles}
               contracts={contracts}
-              onQuickBook={(vehicle, initialDate) =>
-                setBookingTarget({ vehicle, initialDate })
-              }
               onSelectContract={(c) => {
                 if (c.status === "ACTIVE") {
                   setCheckoutContract(c);
@@ -423,12 +393,6 @@ export default function App() {
               vehicles={filteredVehicles}
               contracts={contracts}
               onViewDetail={(id) => setDetailVehicleId(id)}
-              onBook={(vehicle) =>
-                setBookingTarget({
-                  vehicle,
-                  initialDate: new Date().toISOString().slice(0, 10),
-                })
-              }
             />
           )}
         </main>
@@ -439,25 +403,6 @@ export default function App() {
           vehicleId={detailVehicleId}
           currentUser={auth}
           onClose={() => setDetailVehicleId(null)}
-          onBook={(vehicle) => {
-            setDetailVehicleId(null);
-            setBookingTarget({
-              vehicle,
-              initialDate: new Date().toISOString().slice(0, 10),
-            });
-          }}
-        />
-      )}
-
-      {bookingTarget && (
-        <BookingModal
-          vehicle={bookingTarget.vehicle}
-          initialDate={bookingTarget.initialDate}
-          onClose={() => setBookingTarget(null)}
-          onSuccess={() => {
-            setBookingTarget(null);
-            loadAll();
-          }}
         />
       )}
 

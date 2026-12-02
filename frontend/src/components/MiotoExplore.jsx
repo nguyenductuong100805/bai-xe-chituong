@@ -355,35 +355,40 @@ export default function MiotoExplore({
                     <button
                       type="button"
                       onClick={() => onViewDetail(v.id)}
-                      className="flex-1 whitespace-nowrap rounded-xl border border-slate-200 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      className={`flex-1 whitespace-nowrap rounded-xl py-2 text-xs font-semibold ${
+                        onBook
+                          ? "border border-slate-200 text-slate-700 hover:bg-slate-50"
+                          : "bg-[#00236f] text-white hover:bg-[#1e3a8a]"
+                      }`}
                     >
                       Xem chi tiết
                     </button>
-                    {isMaintenance ? (
-                      <button
-                        type="button"
-                        disabled
-                        className="flex-1 whitespace-nowrap rounded-xl bg-slate-200 py-2 text-xs font-semibold text-slate-500"
-                      >
-                        Đang bảo dưỡng
-                      </button>
-                    ) : isBusyTodayOrSelected ? (
-                      <button
-                        type="button"
-                        onClick={() => onViewDetail(v.id)}
-                        className="flex-1 whitespace-nowrap rounded-xl border border-amber-300 bg-amber-50 py-2 text-xs font-bold text-amber-900 hover:bg-amber-100"
-                      >
-                        Kín lịch • Xem ngày trống
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => onBook(v, checkDate)}
-                        className="flex-1 whitespace-nowrap rounded-xl bg-emerald-600 py-2 text-xs font-bold text-white hover:bg-emerald-700"
-                      >
-                        Đặt xe ngay
-                      </button>
-                    )}
+                    {onBook &&
+                      (isMaintenance ? (
+                        <button
+                          type="button"
+                          disabled
+                          className="flex-1 whitespace-nowrap rounded-xl bg-slate-200 py-2 text-xs font-semibold text-slate-500"
+                        >
+                          Đang bảo dưỡng
+                        </button>
+                      ) : isBusyTodayOrSelected ? (
+                        <button
+                          type="button"
+                          onClick={() => onViewDetail(v.id)}
+                          className="flex-1 whitespace-nowrap rounded-xl border border-amber-300 bg-amber-50 py-2 text-xs font-bold text-amber-900 hover:bg-amber-100"
+                        >
+                          Kín lịch • Xem ngày trống
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => onBook(v, checkDate)}
+                          className="flex-1 whitespace-nowrap rounded-xl bg-emerald-600 py-2 text-xs font-bold text-white hover:bg-emerald-700"
+                        >
+                          Đặt xe ngay
+                        </button>
+                      ))}
                   </div>
                 </div>
               </div>

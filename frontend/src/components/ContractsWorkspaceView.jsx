@@ -86,12 +86,6 @@ export default function ContractsWorkspaceView({
             Theo dõi xuyên suốt từ lúc khách đặt xe, chuyển tiền cọc, bàn giao nhận xe đến khi trả xe và tất toán.
           </p>
         </div>
-        <button
-          onClick={onOpenNewBooking}
-          className="flex items-center gap-1.5 rounded-xl bg-[#00236f] px-4 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-[#1e3a8a]"
-        >
-          <Plus className="h-4 w-4" /> Tạo hợp đồng mới
-        </button>
       </div>
 
       {/* KPI Cards */}

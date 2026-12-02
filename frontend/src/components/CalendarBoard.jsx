@@ -135,7 +135,9 @@ export default function CalendarBoard({
               Bảng Lịch Đặt Xe Trực Quan ({viewMode === "MONTH" ? "Theo Tháng" : "Theo Ngày"})
             </h2>
             <p className="text-xs text-slate-500">
-              Ô có màu là ngày đã kín lịch (khóa đặt trùng); bấm vào ô trống để lập đơn mới.
+              {onQuickBook
+                ? "Ô có màu là ngày đã kín lịch (khóa đặt trùng); bấm vào ô trống để đặt xe."
+                : "Ô có màu là ngày xe đã kín lịch; bấm vào ô đang có lịch để xem chi tiết đơn thuê."}
             </p>
           </div>
         </div>
@@ -242,7 +244,8 @@ export default function CalendarBoard({
         {/* Chú thích màu sắc rõ ràng trên 1 dòng */}
         <div className="flex flex-wrap items-center gap-3 text-[11px] font-semibold text-slate-600">
           <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-            <span className="h-3 w-3 rounded border border-emerald-400 bg-emerald-50" /> Trống lịch (Bấm đặt)
+            <span className="h-3 w-3 rounded border border-emerald-400 bg-emerald-50" />{" "}
+            {onQuickBook ? "Trống lịch (Bấm đặt)" : "Trống lịch"}
           </span>
           <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
             <span className="h-3 w-3 rounded bg-amber-400" /> Chờ chuyển cọc
@@ -355,6 +358,18 @@ export default function CalendarBoard({
                           );
                         }
 
+                        if (!onQuickBook) {
+                          return (
+                            <td
+                              key={d.dateStr}
+                              title={`Xe trống lịch ngày ${formatDate(d.dateStr)}`}
+                              className="border-r border-slate-100 p-0.5"
+                            >
+                              <div className="h-8 rounded-md" />
+                            </td>
+                          );
+                        }
+
                         return (
                           <td
                             key={d.dateStr}
@@ -447,7 +462,7 @@ export default function CalendarBoard({
                     <div className="rounded-xl bg-rose-50 py-2 text-center text-xs font-semibold text-rose-700">
                       Đang bảo dưỡng
                     </div>
-                  ) : (
+                  ) : onQuickBook ? (
                     <button
                       type="button"
                       onClick={() => onQuickBook(v, selectedDay)}
@@ -455,6 +470,10 @@ export default function CalendarBoard({
                     >
                       <Plus className="h-3.5 w-3.5" /> Đặt xe ngày {formatDate(selectedDay)}
                     </button>
+                  ) : (
+                    <div className="rounded-xl bg-emerald-50 py-2 text-center text-xs font-semibold text-emerald-700">
+                      ✓ Đang trống lịch ngày {formatDate(selectedDay)}
+                    </div>
                   )}
                 </div>
               </div>

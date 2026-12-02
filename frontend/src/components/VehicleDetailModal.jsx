@@ -150,6 +150,7 @@ export default function VehicleDetailModal({
   }
 
   const meta = STATUS_META[detail.status] || STATUS_META.AVAILABLE;
+  const isAdminViewer = currentUser?.role === "ADMIN" || !onBook;
   const featureList = (detail.features || "")
     .split(",")
     .map((f) => f.trim())
@@ -482,58 +483,60 @@ export default function VehicleDetailModal({
                 ))}
               </div>
 
-              <form onSubmit={handleAddReview} className="mt-4 space-y-2.5 rounded-xl border border-slate-200 p-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
-                    <MessageSquarePlus className="h-4 w-4 text-emerald-600" /> Để lại nhận xét của bạn
-                  </p>
-                  {currentUser && (
-                    <div className="flex items-center gap-2 rounded-full bg-slate-100 px-2.5 py-1 text-[11px]">
-                      {userAvatar ? (
-                        <img src={userAvatar} alt={currentUser.username} className="h-4 w-4 rounded-full object-cover" />
-                      ) : null}
-                      <span className="font-bold text-[#00236f]">
-                        {currentUser.full_name} (@{currentUser.username})
-                      </span>
+              {!isAdminViewer && (
+                <form onSubmit={handleAddReview} className="mt-4 space-y-2.5 rounded-xl border border-slate-200 p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+                      <MessageSquarePlus className="h-4 w-4 text-emerald-600" /> Để lại nhận xét của bạn
+                    </p>
+                    {currentUser && (
+                      <div className="flex items-center gap-2 rounded-full bg-slate-100 px-2.5 py-1 text-[11px]">
+                        {userAvatar ? (
+                          <img src={userAvatar} alt={currentUser.username} className="h-4 w-4 rounded-full object-cover" />
+                        ) : null}
+                        <span className="font-bold text-[#00236f]">
+                          {currentUser.full_name} (@{currentUser.username})
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  {reviewError && (
+                    <div className="rounded-lg bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-700">
+                      {reviewError}
                     </div>
                   )}
-                </div>
 
-                {reviewError && (
-                  <div className="rounded-lg bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-700">
-                    {reviewError}
+                  <div className="flex flex-wrap gap-2">
+                    <select
+                      className="rounded-lg border border-slate-200 px-2.5 py-2 text-xs font-semibold"
+                      value={reviewForm.rating}
+                      onChange={(e) => setReviewForm({ ...reviewForm, rating: Number(e.target.value) })}
+                    >
+                      <option value={5}>5 ★ Tuyệt vời</option>
+                      <option value={4}>4 ★ Rất hài lòng</option>
+                      <option value={3}>3 ★ Bình thường</option>
+                      <option value={2}>2 ★ Chưa tốt</option>
+                      <option value={1}>1 ★ Kém</option>
+                    </select>
+                    <input
+                      required
+                      minLength={3}
+                      placeholder="Chia sẻ cảm nhận thực tế của bạn về chiếc xe này..."
+                      className="min-w-[200px] flex-1 rounded-lg border border-slate-200 px-3 py-2 text-xs focus:border-[#00236f] focus:outline-none"
+                      value={reviewForm.comment}
+                      onChange={(e) => setReviewForm({ ...reviewForm, comment: e.target.value })}
+                    />
+                    <button
+                      type="submit"
+                      disabled={submittingReview}
+                      className="whitespace-nowrap rounded-lg bg-[#00236f] px-4 py-2 text-xs font-bold text-white hover:bg-[#1e3a8a] disabled:opacity-50"
+                    >
+                      {submittingReview ? "Đang gửi..." : "Gửi nhận xét"}
+                    </button>
                   </div>
-                )}
-
-                <div className="flex flex-wrap gap-2">
-                  <select
-                    className="rounded-lg border border-slate-200 px-2.5 py-2 text-xs font-semibold"
-                    value={reviewForm.rating}
-                    onChange={(e) => setReviewForm({ ...reviewForm, rating: Number(e.target.value) })}
-                  >
-                    <option value={5}>5 ★ Tuyệt vời</option>
-                    <option value={4}>4 ★ Rất hài lòng</option>
-                    <option value={3}>3 ★ Bình thường</option>
-                    <option value={2}>2 ★ Chưa tốt</option>
-                    <option value={1}>1 ★ Kém</option>
-                  </select>
-                  <input
-                    required
-                    minLength={3}
-                    placeholder="Chia sẻ cảm nhận thực tế của bạn về chiếc xe này..."
-                    className="min-w-[200px] flex-1 rounded-lg border border-slate-200 px-3 py-2 text-xs focus:border-[#00236f] focus:outline-none"
-                    value={reviewForm.comment}
-                    onChange={(e) => setReviewForm({ ...reviewForm, comment: e.target.value })}
-                  />
-                  <button
-                    type="submit"
-                    disabled={submittingReview}
-                    className="whitespace-nowrap rounded-lg bg-[#00236f] px-4 py-2 text-xs font-bold text-white hover:bg-[#1e3a8a] disabled:opacity-50"
-                  >
-                    {submittingReview ? "Đang gửi..." : "Gửi nhận xét"}
-                  </button>
-                </div>
-              </form>
+                </form>
+              )}
             </div>
           </div>
 
@@ -571,17 +574,23 @@ export default function VehicleDetailModal({
                 )}
               </div>
 
-              <button
-                disabled={detail.status === "MAINTENANCE"}
-                onClick={() => onBook(detail)}
-                className="mt-5 w-full rounded-xl bg-emerald-600 py-3 text-sm font-bold text-white shadow-sm hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-300"
-              >
-                {detail.status === "MAINTENANCE"
-                  ? "Xe đang bảo dưỡng"
-                  : schedule.length > 0
-                  ? "CHỌN NGÀY TRỐNG ĐỂ ĐẶT XE"
-                  : "CHỌN THUÊ XE NÀY"}
-              </button>
+              {isAdminViewer ? (
+                <div className="mt-5 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-center text-xs font-semibold text-slate-600">
+                  Chế độ xem của Quản trị viên
+                </div>
+              ) : (
+                <button
+                  disabled={detail.status === "MAINTENANCE"}
+                  onClick={() => onBook(detail)}
+                  className="mt-5 w-full rounded-xl bg-emerald-600 py-3 text-sm font-bold text-white shadow-sm hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-300"
+                >
+                  {detail.status === "MAINTENANCE"
+                    ? "Xe đang bảo dưỡng"
+                    : schedule.length > 0
+                    ? "CHỌN NGÀY TRỐNG ĐỂ ĐẶT XE"
+                    : "CHỌN THUÊ XE NÀY"}
+                </button>
+              )}
             </div>
 
             {/* Hiển thị lịch đã kín rõ ngày giờ & Hàng chờ */}
@@ -603,54 +612,60 @@ export default function VehicleDetailModal({
                   ))}
                 </div>
 
-                <form onSubmit={handleJoinWaitlist} className="mt-3 space-y-2 border-t border-amber-200 pt-3">
-                  <div className="font-bold text-slate-800">
-                    Đăng ký Hàng chờ nếu bạn cần khung giờ trên ({waitlist.length} người chờ):
+                {isAdminViewer ? (
+                  <div className="mt-3 border-t border-amber-200 pt-2.5 text-[11px] font-semibold text-slate-700">
+                    Số khách đang đăng ký nhận thông báo hàng chờ: <strong>{waitlist.length} người</strong>
                   </div>
-                  {waitMsg && (
-                    <div className="rounded bg-emerald-100 p-2 text-[11px] font-semibold text-emerald-800">
-                      {waitMsg}
+                ) : (
+                  <form onSubmit={handleJoinWaitlist} className="mt-3 space-y-2 border-t border-amber-200 pt-3">
+                    <div className="font-bold text-slate-800">
+                      Đăng ký Hàng chờ nếu bạn cần khung giờ trên ({waitlist.length} người chờ):
                     </div>
-                  )}
-                  <input
-                    required
-                    placeholder="Họ tên của bạn *"
-                    className="w-full rounded-lg border border-amber-200 bg-white px-2.5 py-1.5"
-                    value={waitForm.customer_name}
-                    onChange={(e) => setWaitForm({ ...waitForm, customer_name: e.target.value })}
-                  />
-                  <input
-                    required
-                    placeholder="Số điện thoại liên hệ *"
-                    className="w-full rounded-lg border border-amber-200 bg-white px-2.5 py-1.5"
-                    value={waitForm.customer_phone}
-                    onChange={(e) => setWaitForm({ ...waitForm, customer_phone: e.target.value })}
-                  />
-                  <input
-                    type="datetime-local"
-                    required
-                    className="w-full rounded-lg border border-amber-200 bg-white px-2.5 py-1.5"
-                    value={waitForm.desired_start_datetime}
-                    onChange={(e) =>
-                      setWaitForm({ ...waitForm, desired_start_datetime: e.target.value })
-                    }
-                  />
-                  <input
-                    type="datetime-local"
-                    required
-                    className="w-full rounded-lg border border-amber-200 bg-white px-2.5 py-1.5"
-                    value={waitForm.desired_end_datetime}
-                    onChange={(e) =>
-                      setWaitForm({ ...waitForm, desired_end_datetime: e.target.value })
-                    }
-                  />
-                  <button
-                    type="submit"
-                    className="w-full rounded-lg bg-amber-600 py-2 font-bold text-white hover:bg-amber-700"
-                  >
-                    Đăng ký nhận thông báo khi trống lịch
-                  </button>
-                </form>
+                    {waitMsg && (
+                      <div className="rounded bg-emerald-100 p-2 text-[11px] font-semibold text-emerald-800">
+                        {waitMsg}
+                      </div>
+                    )}
+                    <input
+                      required
+                      placeholder="Họ tên của bạn *"
+                      className="w-full rounded-lg border border-amber-200 bg-white px-2.5 py-1.5"
+                      value={waitForm.customer_name}
+                      onChange={(e) => setWaitForm({ ...waitForm, customer_name: e.target.value })}
+                    />
+                    <input
+                      required
+                      placeholder="Số điện thoại liên hệ *"
+                      className="w-full rounded-lg border border-amber-200 bg-white px-2.5 py-1.5"
+                      value={waitForm.customer_phone}
+                      onChange={(e) => setWaitForm({ ...waitForm, customer_phone: e.target.value })}
+                    />
+                    <input
+                      type="datetime-local"
+                      required
+                      className="w-full rounded-lg border border-amber-200 bg-white px-2.5 py-1.5"
+                      value={waitForm.desired_start_datetime}
+                      onChange={(e) =>
+                        setWaitForm({ ...waitForm, desired_start_datetime: e.target.value })
+                      }
+                    />
+                    <input
+                      type="datetime-local"
+                      required
+                      className="w-full rounded-lg border border-amber-200 bg-white px-2.5 py-1.5"
+                      value={waitForm.desired_end_datetime}
+                      onChange={(e) =>
+                        setWaitForm({ ...waitForm, desired_end_datetime: e.target.value })
+                      }
+                    />
+                    <button
+                      type="submit"
+                      className="w-full rounded-lg bg-amber-600 py-2 font-bold text-white hover:bg-amber-700"
+                    >
+                      Đăng ký nhận thông báo khi trống lịch
+                    </button>
+                  </form>
+                )}
               </div>
             )}
           </div>

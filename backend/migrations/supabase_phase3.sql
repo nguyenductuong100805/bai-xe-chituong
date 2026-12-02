@@ -77,11 +77,15 @@ INSERT INTO public.promo_codes (code, description, discount_type, discount_perce
 VALUES ('CHITUONG10', 'Giảm 10% tối đa 300.000đ cho mọi chuyến xe tại Bãi Xe Chí Tường', 'PERCENT', 10.0, 0.0, 300000.0, 500000.0, 500, 0, TRUE)
 ON CONFLICT (code) DO NOTHING;
 
--- 7. Tự động cắt phần hãng xe bị gõ lặp trong cột model (VD: brand='mazda', model='mazda 3' -> model='3')
+-- 7. Tự động cắt phần hãng xe bị gõ lặp trong cột model & cập nhật tên Bãi Xe Chí Tường cho tài khoản cũ
 UPDATE public.vehicles
 SET model = BTRIM(SUBSTRING(model FROM CHAR_LENGTH(brand) + 2))
 WHERE LOWER(model) LIKE LOWER(brand) || ' %'
   AND CHAR_LENGTH(BTRIM(SUBSTRING(model FROM CHAR_LENGTH(brand) + 2))) > 0;
+
+UPDATE public.user_accounts
+SET full_name = REPLACE(full_name, 'Nhà Xe Chí Tường', 'Bãi Xe Chí Tường')
+WHERE full_name LIKE '%Nhà Xe Chí Tường%';
 
 -- 8. Khởi tạo bucket riêng tư 'kyc-documents' trên Supabase Storage (an toàn nếu đã tồn tại)
 DO $$

@@ -95,15 +95,9 @@ export default function DashboardView({
           </button>
           <button
             onClick={() => onNavigate("CONTRACTS")}
-            className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-          >
-            <Download className="h-3.5 w-3.5" /> Quản lý đơn đặt xe
-          </button>
-          <button
-            onClick={onOpenNewBooking}
             className="flex items-center gap-1.5 rounded-xl bg-[#00236f] px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-[#1e3a8a]"
           >
-            <Zap className="h-3.5 w-3.5" /> Tạo hợp đồng giao xe
+            <Download className="h-3.5 w-3.5" /> Quản lý đơn đặt xe
           </button>
         </div>
       </div>
