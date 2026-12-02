@@ -29,6 +29,13 @@ import ReturnCheckoutModal from "./components/ReturnCheckoutModal";
 import VehicleDetailModal from "./components/VehicleDetailModal";
 
 const AUTH_STORAGE_KEY = "nhaxechituong_auth";
+const ADMIN_AUTH_STORAGE_KEY = "nhaxechituong_admin_auth";
+
+const cleanPath = window.location.pathname.replace(/\/+$/, "");
+const IS_ADMIN_ROUTE =
+  cleanPath === "/admin" ||
+  cleanPath === "/admin.html" ||
+  window.location.hash === "#/admin";
 
 const NAV_ITEMS = [
   { id: "DASHBOARD", label: "Tổng quan vận hành", icon: LayoutDashboard },
@@ -40,9 +47,10 @@ const NAV_ITEMS = [
 ];
 
 export default function App() {
+  const storageKey = IS_ADMIN_ROUTE ? ADMIN_AUTH_STORAGE_KEY : AUTH_STORAGE_KEY;
   const [auth, setAuth] = useState(() => {
     try {
-      const saved = localStorage.getItem(AUTH_STORAGE_KEY);
+      const saved = localStorage.getItem(storageKey);
       return saved ? JSON.parse(saved) : null;
     } catch {
       return null;
@@ -85,22 +93,16 @@ export default function App() {
 
   const handleLoginSuccess = (authData) => {
     setAuth(authData);
-    localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(authData));
+    localStorage.setItem(storageKey, JSON.stringify(authData));
   };
 
   const handleLogout = () => {
     setAuth(null);
-    localStorage.removeItem(AUTH_STORAGE_KEY);
+    localStorage.removeItem(storageKey);
   };
 
-  const cleanPath = window.location.pathname.replace(/\/+$/, "");
-  const isAdminRoute =
-    cleanPath === "/admin" ||
-    cleanPath === "/admin.html" ||
-    window.location.hash === "#/admin";
-
-  if (!auth) {
-    return <AuthPage isAdminRoute={isAdminRoute} onLoginSuccess={handleLoginSuccess} />;
+  if (!auth || (IS_ADMIN_ROUTE && auth.role !== "ADMIN")) {
+    return <AuthPage isAdminRoute={IS_ADMIN_ROUTE} onLoginSuccess={handleLoginSuccess} />;
   }
 
   if (auth.role === "CUSTOMER") {
