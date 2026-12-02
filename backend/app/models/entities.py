@@ -17,7 +17,15 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
-from app.models.enums import ContractStatus, PricingMode, RentalType, VehicleStatus
+from app.models.enums import (
+    ContractStatus,
+    ExtensionStatus,
+    LicenseVerificationStatus,
+    ListingStatus,
+    PricingMode,
+    RentalType,
+    VehicleStatus,
+)
 
 
 class PolicyConfig(Base):
@@ -32,6 +40,26 @@ class PolicyConfig(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=datetime.now, onupdate=datetime.now, nullable=False
     )
+
+
+class LicenseClassRule(Base):
+    """
+    Bảng ánh xạ loại xe / khoảng số chỗ ngồi -> hạng GPLX tối thiểu theo Luật TTATGTĐB 2024.
+    Không hardcode trong router/service; có thể điều chỉnh cấu hình từ DB.
+    """
+
+    __tablename__ = "license_class_rules"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    code: Mapped[str] = mapped_column(String(40), unique=True, nullable=False, index=True)
+    min_seats: Mapped[int] = mapped_column(Integer, nullable=False)
+    max_seats: Mapped[int] = mapped_column(Integer, nullable=False)
+    min_license_class: Mapped[str] = mapped_column(String(20), nullable=False)  # B | D1 | D2 | D
+    min_rank_order: Mapped[int] = mapped_column(Integer, nullable=False)
+    allow_auto_restricted_for_automatic_car: Mapped[bool] = mapped_column(
+        Boolean, default=True, nullable=False
+    )
+    description: Mapped[str] = mapped_column(String(255), nullable=False)
 
 
 class Vehicle(Base):
@@ -65,7 +93,7 @@ class Vehicle(Base):
     delivery_fee_per_km: Mapped[float] = mapped_column(Float, default=15000.0, nullable=False)
     insurance_daily_fee: Mapped[float] = mapped_column(Float, default=95000.0, nullable=False)
 
-    rating: Mapped[float] = mapped_column(Float, default=4.9, nullable=False)
+    rating: Mapped[float] = mapped_column(Float, default=5.0, nullable=False)
     trips_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
     rental_type: Mapped[RentalType] = mapped_column(
@@ -88,9 +116,21 @@ class Vehicle(Base):
     late_hour_fee: Mapped[float] = mapped_column(Float, default=100000.0, nullable=False)
 
     current_odometer: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    # Trạng thái vận hành vật lý (kiểm soát bởi VehicleStateMachine)
     status: Mapped[VehicleStatus] = mapped_column(
         SAEnum(VehicleStatus), default=VehicleStatus.AVAILABLE, nullable=False, index=True
     )
+
+    # Trạng thái duyệt tin đăng trên sàn (tách biệt với VehicleStatus)
+    listing_status: Mapped[ListingStatus] = mapped_column(
+        SAEnum(ListingStatus, native_enum=False, length=30),
+        default=ListingStatus.APPROVED,
+        nullable=False,
+        index=True,
+    )
+    listing_reject_reason: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, nullable=False)
 
@@ -136,9 +176,24 @@ class Customer(Base):
     phone: Mapped[str] = mapped_column(String(20), unique=True, nullable=False, index=True)
     email: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
     id_card: Mapped[str] = mapped_column(String(30), nullable=False)
+
+    # Thông tin & Xác thực GPLX theo Luật 2024 (Giai đoạn 2)
     driver_license: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
+    license_class: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)  # B_AUTO | B | C1 | C | D1 | D2 | D
+    license_front_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    license_back_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    license_status: Mapped[LicenseVerificationStatus] = mapped_column(
+        SAEnum(LicenseVerificationStatus, native_enum=False, length=30),
+        default=LicenseVerificationStatus.UNSUBMITTED,
+        nullable=False,
+        index=True,
+    )
+    license_reject_reason: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    license_verified_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+
     address: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     emergency_contact: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    rating_as_renter: Mapped[float] = mapped_column(Float, default=5.0, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, nullable=False)
 
     contracts: Mapped[List["RentalContract"]] = relationship(back_populates="customer")
@@ -154,7 +209,7 @@ class DriverProfile(Base):
     email: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
     id_card: Mapped[str] = mapped_column(String(30), nullable=False)
     address: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
-    license_class: Mapped[str] = mapped_column(String(20), default="B2", nullable=False)
+    license_class: Mapped[str] = mapped_column(String(20), default="B", nullable=False)
     license_image_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     bank_name: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     bank_account_number: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
@@ -217,7 +272,6 @@ class RentalContract(Base):
     actual_handover_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     actual_return_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
 
-    # Mốc hạn tự động hết hạn cho REQUESTED và AWAITING_DEPOSIT
     approval_deadline_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     deposit_deadline_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
 
@@ -241,7 +295,6 @@ class RentalContract(Base):
     pricing_breakdown_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     settlement_breakdown_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
-    # Handover (Giao xe & Xác nhận tại chỗ 2 bên)
     handover_odometer: Mapped[int] = mapped_column(Integer, nullable=False)
     handover_fuel_percent: Mapped[int] = mapped_column(Integer, default=100, nullable=False)
     handover_notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
@@ -249,14 +302,13 @@ class RentalContract(Base):
     customer_handover_confirmed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     owner_handover_confirmed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
-    # Return & Extra Fees (Nhận xe & Phí phát sinh)
     return_odometer: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     return_fuel_percent: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     return_notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     return_photos: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     cancel_mode: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
-    cancelled_by: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)  # CUSTOMER | DRIVER | ADMIN | SYSTEM
+    cancelled_by: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
     cancel_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     refund_amount: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     owner_penalty_points_applied: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
@@ -280,13 +332,46 @@ class RentalContract(Base):
 
     vehicle: Mapped["Vehicle"] = relationship(back_populates="contracts")
     customer: Mapped["Customer"] = relationship(back_populates="contracts")
-    review: Mapped[Optional["Review"]] = relationship(back_populates="contract", uselist=False)
+    reviews: Mapped[List["Review"]] = relationship(
+        back_populates="contract", order_by="desc(Review.created_at)"
+    )
+    extensions: Mapped[List["TripExtension"]] = relationship(
+        back_populates="contract", order_by="desc(TripExtension.created_at)"
+    )
     messages: Mapped[List["ContractMessage"]] = relationship(
         back_populates="contract", order_by="asc(ContractMessage.created_at)"
     )
     state_logs: Mapped[List["ContractStateLog"]] = relationship(
         back_populates="contract", order_by="desc(ContractStateLog.created_at)"
     )
+
+
+class TripExtension(Base):
+    """Yêu cầu gia hạn chuyến khi đơn đang ở trạng thái ACTIVE."""
+
+    __tablename__ = "trip_extensions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    contract_id: Mapped[int] = mapped_column(ForeignKey("rental_contracts.id"), nullable=False, index=True)
+    previous_end_date: Mapped[date] = mapped_column(Date, nullable=False)
+    previous_end_datetime: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    requested_end_date: Mapped[date] = mapped_column(Date, nullable=False)
+    requested_end_datetime: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    extra_days: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    additional_amount: Mapped[float] = mapped_column(Float, nullable=False)
+    pricing_breakdown_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    customer_note: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    owner_note: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    status: Mapped[ExtensionStatus] = mapped_column(
+        SAEnum(ExtensionStatus, native_enum=False, length=20),
+        default=ExtensionStatus.PENDING,
+        nullable=False,
+        index=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, nullable=False)
+    resolved_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+
+    contract: Mapped["RentalContract"] = relationship(back_populates="extensions")
 
 
 class ContractStateLog(Base):
@@ -332,23 +417,45 @@ class VehicleWaitlist(Base):
     desired_start_datetime: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     desired_end_datetime: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     note: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
-    status: Mapped[str] = mapped_column(String(20), default="WAITING", nullable=False)  # WAITING | NOTIFIED | CANCELLED
+    status: Mapped[str] = mapped_column(String(20), default="WAITING", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, nullable=False)
 
 
 class Review(Base):
+    """Đánh giá hai chiều sau COMPLETED: CUSTOMER -> Xe/Chủ xe & OWNER -> Khách hàng."""
+
     __tablename__ = "reviews"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"), nullable=False, index=True)
     contract_id: Mapped[Optional[int]] = mapped_column(ForeignKey("rental_contracts.id"), nullable=True, index=True)
+    reviewer_role: Mapped[str] = mapped_column(String(20), default="CUSTOMER", nullable=False)  # CUSTOMER | OWNER
+    target_customer_id: Mapped[Optional[int]] = mapped_column(ForeignKey("customers.id"), nullable=True, index=True)
     author_name: Mapped[str] = mapped_column(String(100), nullable=False)
     rating: Mapped[int] = mapped_column(Integer, default=5, nullable=False)
     comment: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, nullable=False)
 
     vehicle: Mapped["Vehicle"] = relationship(back_populates="reviews")
-    contract: Mapped[Optional["RentalContract"]] = relationship(back_populates="review")
+    contract: Mapped[Optional["RentalContract"]] = relationship(back_populates="reviews")
+
+
+class Notification(Base):
+    """Thông báo in-app cho Khách hàng, Chủ xe/Tài xế và Admin."""
+
+    __tablename__ = "notifications"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    recipient_role: Mapped[str] = mapped_column(String(20), nullable=False, index=True)  # CUSTOMER | DRIVER | ADMIN
+    recipient_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, index=True)
+    category: Mapped[str] = mapped_column(String(40), default="BOOKING_STATE", nullable=False)
+    title: Mapped[str] = mapped_column(String(180), nullable=False)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    contract_id: Mapped[Optional[int]] = mapped_column(ForeignKey("rental_contracts.id"), nullable=True, index=True)
+    vehicle_id: Mapped[Optional[int]] = mapped_column(ForeignKey("vehicles.id"), nullable=True, index=True)
+    dedupe_key: Mapped[Optional[str]] = mapped_column(String(120), unique=True, nullable=True, index=True)
+    is_read: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, nullable=False)
 
 
 class VehicleStateLog(Base):

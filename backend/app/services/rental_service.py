@@ -9,23 +9,37 @@ from sqlalchemy.orm import Session
 from app.core.database import transaction_scope
 from app.dal.auth_dal import AuthDAL
 from app.dal.contract_dal import ContractDAL, CustomerDAL
+from app.dal.notification_dal import NotificationDAL
 from app.dal.policy_dal import PolicyDAL, PromoDAL
 from app.dal.vehicle_dal import VehicleDAL
 from app.models.entities import (
     ContractMessage,
+    ContractStateLog,
     Customer,
     MaintenanceRecord,
     RentalContract,
+    Review,
+    TripExtension,
 )
-from app.models.enums import ContractStatus, VehicleStatus
+from app.models.enums import (
+    ContractStatus,
+    ExtensionStatus,
+    ListingStatus,
+    RentalType,
+    VehicleStatus,
+)
 from app.schemas.schemas import (
     BookingApprovalRequest,
     BookingRejectionRequest,
     CancelContractRequest,
     ContractCreateRequest,
     ContractMessageCreate,
+    ContractReviewCreateRequest,
     DepositConfirmRequest,
     DepositSubmitRequest,
+    ExtensionCreateRequest,
+    ExtensionPreviewRequest,
+    ExtensionResolveRequest,
     ExtraFeePreview,
     HandoverConfirmRequest,
     QuoteRequest,
@@ -33,6 +47,7 @@ from app.schemas.schemas import (
     ReturnVehicleRequest,
 )
 from app.services.cancellation import RefundQuote, compute_refund
+from app.services.license_service import LicenseService
 from app.services.pricing import QuoteOptions, QuoteResult, compute_quote
 from app.services.settlement import SettlementResult, compute_settlement
 from app.state_machine.booking_sm import (
@@ -58,10 +73,8 @@ def _combine_date_time(d: date, hm: str) -> datetime:
 
 class RentalService:
     """
-    Tầng dịch vụ điều phối toàn bộ nghiệp vụ đặt xe, duyệt đơn, đặt cọc, bàn giao, hủy đơn & quyết toán:
-    - Mọi thao tác ghi nhiều bảng nằm trong duy nhất 1 `transaction_scope` (rollback toàn bộ nếu có lỗi).
-    - Chống đặt trùng lịch bằng `BEGIN IMMEDIATE` (SQLite) và `SELECT ... FOR UPDATE` (PostgreSQL).
-    - Mọi thay đổi trạng thái đi qua `BookingStateMachine` & `VehicleStateMachine` kèm ghi log chuyển đổi.
+    Tầng dịch vụ điều phối toàn bộ nghiệp vụ đặt xe, kiểm tra GPLX Luật 2024,
+    duyệt đơn, đặt cọc, bàn giao, gia hạn chuyến, hủy đơn, quyết toán, đánh giá 2 chiều & thông báo in-app.
     """
 
     def __init__(self, db: Session):
@@ -72,9 +85,38 @@ class RentalService:
         self.policy_dal = PolicyDAL(db)
         self.promo_dal = PromoDAL(db)
         self.auth_dal = AuthDAL(db)
+        self.notif_dal = NotificationDAL(db)
+        self.license_service = LicenseService(db)
+
+    def _notify_waitlist_if_freed(
+        self,
+        vehicle_id: int,
+        freed_start: Optional[datetime],
+        freed_end: Optional[datetime],
+    ) -> None:
+        wait_item = self.contract_dal.notify_first_waitlist(
+            vehicle_id, freed_start=freed_start, freed_end=freed_end
+        )
+        if not wait_item:
+            return
+        vehicle = self.vehicle_dal.get_by_id(vehicle_id)
+        car_label = f"{vehicle.brand} {vehicle.model} ({vehicle.license_plate})" if vehicle else f"Xe #{vehicle_id}"
+        target_cid = wait_item.customer_id
+        if target_cid is None and wait_item.customer_phone:
+            cust = self.customer_dal.get_by_phone(wait_item.customer_phone)
+            target_cid = cust.id if cust else None
+        if target_cid:
+            self.notif_dal.push(
+                recipient_role="CUSTOMER",
+                recipient_id=target_cid,
+                category="WAITLIST",
+                vehicle_id=vehicle_id,
+                title="Xe trong Hàng chờ đã trống lịch!",
+                message=f"{car_label} vừa giải phóng khung giờ bạn đăng ký chờ. Hãy vào đặt ngay!",
+            )
 
     # -------------------------------------------------------------------------
-    # 1. Tự động hết hạn đơn quá hạn duyệt / quá hạn cọc (Lazy + Periodic Sweep)
+    # 1. Tự động hết hạn đơn quá hạn & Quét nhắc lịch sắp nhận/trả xe
     # -------------------------------------------------------------------------
     def expire_overdue_contracts(self, now: Optional[datetime] = None) -> int:
         eval_now = now or datetime.now()
@@ -114,13 +156,93 @@ class RentalService:
                 self.contract_dal.add_state_log(log)
                 expired_count += 1
 
+                self.notif_dal.push(
+                    recipient_role="CUSTOMER",
+                    recipient_id=contract.customer_id,
+                    category="BOOKING_STATE",
+                    contract_id=contract.id,
+                    vehicle_id=contract.vehicle_id,
+                    title=f"Đơn {contract.contract_code} đã hết hạn tự động",
+                    message=reason,
+                )
+
                 if was_holding_slot:
-                    self.contract_dal.notify_first_waitlist(
+                    self._notify_waitlist_if_freed(
                         contract.vehicle_id,
                         freed_start=contract.start_datetime,
                         freed_end=contract.expected_end_datetime,
                     )
         return expired_count
+
+    def scan_upcoming_reminders(self, now: Optional[datetime] = None) -> int:
+        eval_now = now or datetime.now()
+        lead_hours = self.policy_dal.get_float("pickup_return_reminder_hours") or 3.0
+        horizon = timedelta(hours=lead_hours)
+        pickups, returns = self.contract_dal.list_upcoming_reminder_candidates(eval_now, horizon)
+        if not pickups and not returns:
+            return 0
+
+        created = 0
+        with transaction_scope(self.db):
+            for c in pickups:
+                p_str = c.start_datetime.strftime("%H:%M %d/%m/%Y") if c.start_datetime else ""
+                n1 = self.notif_dal.push(
+                    recipient_role="CUSTOMER",
+                    recipient_id=c.customer_id,
+                    category="REMINDER",
+                    contract_id=c.id,
+                    vehicle_id=c.vehicle_id,
+                    dedupe_key=f"REMIND_PICKUP_CUST_{c.id}_{c.start_date.isoformat()}",
+                    title="Sắp đến giờ nhận xe",
+                    message=f"Đơn {c.contract_code} có lịch nhận xe lúc {p_str}. Vui lòng mang theo CCCD & GPLX gốc.",
+                )
+                if n1:
+                    created += 1
+                if c.vehicle and c.vehicle.driver_id:
+                    n2 = self.notif_dal.push(
+                        recipient_role="DRIVER",
+                        recipient_id=c.vehicle.driver_id,
+                        category="REMINDER",
+                        contract_id=c.id,
+                        vehicle_id=c.vehicle_id,
+                        dedupe_key=f"REMIND_PICKUP_DRV_{c.id}_{c.start_date.isoformat()}",
+                        title="Chuẩn bị bàn giao xe cho khách",
+                        message=f"Đơn {c.contract_code} sắp đến giờ giao xe lúc {p_str}.",
+                    )
+                    if n2:
+                        created += 1
+
+            for c in returns:
+                r_str = c.expected_end_datetime.strftime("%H:%M %d/%m/%Y") if c.expected_end_datetime else ""
+                n3 = self.notif_dal.push(
+                    recipient_role="CUSTOMER",
+                    recipient_id=c.customer_id,
+                    category="REMINDER",
+                    contract_id=c.id,
+                    vehicle_id=c.vehicle_id,
+                    dedupe_key=f"REMIND_RETURN_CUST_{c.id}_{c.expected_end_date.isoformat()}",
+                    title="Sắp đến giờ trả xe",
+                    message=(
+                        f"Đơn {c.contract_code} dự kiến kết thúc lúc {r_str}. "
+                        "Bạn có thể trả xe đúng giờ hoặc gửi Yêu cầu gia hạn chuyến nếu muốn đi tiếp."
+                    ),
+                )
+                if n3:
+                    created += 1
+                if c.vehicle and c.vehicle.driver_id:
+                    n4 = self.notif_dal.push(
+                        recipient_role="DRIVER",
+                        recipient_id=c.vehicle.driver_id,
+                        category="REMINDER",
+                        contract_id=c.id,
+                        vehicle_id=c.vehicle_id,
+                        dedupe_key=f"REMIND_RETURN_DRV_{c.id}_{c.expected_end_date.isoformat()}",
+                        title="Sắp đến giờ nhận lại xe",
+                        message=f"Đơn {c.contract_code} dự kiến trả xe lúc {r_str}.",
+                    )
+                    if n4:
+                        created += 1
+        return created
 
     # -------------------------------------------------------------------------
     # 2. Tạm tính giá thống nhất (`compute_quote`)
@@ -165,7 +287,7 @@ class RentalService:
         )
 
     # -------------------------------------------------------------------------
-    # 3. Tạo đơn đặt xe + Chống đặt trùng lịch trong CÙNG 1 transaction
+    # 3. Tạo đơn đặt xe + Kiểm tra GPLX 2024 + Chống đặt trùng lịch trong 1 transaction
     # -------------------------------------------------------------------------
     def create_contract_and_handover(self, payload: ContractCreateRequest) -> RentalContract:
         if payload.expected_end_date < payload.start_date:
@@ -182,14 +304,19 @@ class RentalService:
                 detail="Thời điểm trả xe phải sau thời điểm nhận xe.",
             )
 
-        # Dọn các đơn quá hạn trước khi mở transaction khóa ghi
         self.expire_overdue_contracts()
 
-        # Bước kiểm tra trùng lịch + tính giá + INSERT đơn + ghi log nằm trọn trong 1 transaction khóa ghi
         with transaction_scope(self.db, immediate=True):
             vehicle = self.vehicle_dal.get_for_update(payload.vehicle_id)
             if not vehicle:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy xe.")
+
+            # Kiểm tra trạng thái duyệt tin đăng (listing_status) cho luồng khách đặt online
+            if not payload.auto_handover and vehicle.listing_status != ListingStatus.APPROVED:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Xe hiện chưa được mở cho thuê công khai (trạng thái tin đăng: {vehicle.listing_status.value}).",
+                )
 
             if vehicle.status == VehicleStatus.MAINTENANCE:
                 raise HTTPException(
@@ -197,7 +324,12 @@ class RentalService:
                     detail="Xe đang bảo trì, không thể đặt thuê.",
                 )
 
-            # Kiểm tra ngày chủ xe chủ động chặn trên CarCalendar
+            customer = self.customer_dal.get_by_phone(payload.customer_phone)
+
+            # Kiểm tra bắt buộc GPLX đã xác thực & hạng bằng lái theo Luật 2024 khi đặt Tự lái (SELF_DRIVE)
+            if payload.rental_type == RentalType.SELF_DRIVE and not payload.auto_handover:
+                self.license_service.validate_self_drive_eligibility(customer, vehicle)
+
             blocked_dates = self.vehicle_dal.list_blocked_dates(
                 vehicle.id, payload.start_date, payload.expected_end_date
             )
@@ -208,7 +340,6 @@ class RentalService:
                     detail=f"Chủ xe đã chặn lịch bận vào ngày {blocked_str}. Vui lòng chọn khung giờ khác.",
                 )
 
-            # Kiểm tra chồng lấn với các đơn đang giữ lịch cứng
             if self.contract_dal.has_overlapping_active_contract(vehicle.id, start_dt, end_dt):
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
@@ -249,7 +380,6 @@ class RentalService:
             if promo and quote.promo_code:
                 self.promo_dal.increment_usage(promo)
 
-            customer = self.customer_dal.get_by_phone(payload.customer_phone)
             if not customer:
                 customer = Customer(
                     full_name=payload.customer_name,
@@ -271,24 +401,19 @@ class RentalService:
             deposit_timeout_min = int(policies.get("deposit_payment_timeout_minutes", 60.0))
             has_proof = bool(payload.deposit_proof_image_url and payload.deposit_proof_image_url.strip())
 
-            # Xác định trạng thái khởi tạo theo cấu hình xe & người tạo
             if payload.auto_handover:
-                # Admin lập hợp đồng giao xe trực tiếp tại bãi: đi đúng qua CONFIRMED -> ACTIVE + AVAILABLE -> RENTED
                 initial_status = ContractStatus.CONFIRMED
                 approval_deadline = None
                 deposit_deadline = None
             elif not vehicle.instant_book:
-                # Xe tắt "Đặt xe nhanh": vào REQUESTED chờ chủ xe duyệt (chưa thu cọc, chưa khóa cứng lịch)
                 initial_status = ContractStatus.REQUESTED
                 approval_deadline = now + timedelta(minutes=approval_timeout_min)
                 deposit_deadline = None
             elif has_proof:
-                # Xe bật "Đặt xe nhanh" và khách đã đính kèm ảnh biên lai chuyển khoản cọc
                 initial_status = ContractStatus.DEPOSIT_SUBMITTED
                 approval_deadline = None
                 deposit_deadline = None
             else:
-                # Xe bật "Đặt xe nhanh", khách giữ chỗ trước và chuyển cọc trong thời hạn quy định
                 initial_status = ContractStatus.AWAITING_DEPOSIT
                 approval_deadline = None
                 deposit_deadline = now + timedelta(minutes=deposit_timeout_min)
@@ -344,7 +469,6 @@ class RentalService:
             )
             self.contract_dal.add_state_log(init_log)
 
-            # Nếu Admin giao xe ngay tại bãi (`auto_handover=True`): đồng bộ CONFIRMED -> ACTIVE & AVAILABLE -> RENTED
             if payload.auto_handover:
                 try:
                     v_log = VehicleStateMachine.apply_transition(
@@ -369,12 +493,36 @@ class RentalService:
                 self.contract_dal.update(contract)
                 self.contract_dal.add_state_log(c_log)
 
+            # Thông báo in-app cho Chủ xe & Khách hàng
+            if vehicle.driver_id:
+                self.notif_dal.push(
+                    recipient_role="DRIVER",
+                    recipient_id=vehicle.driver_id,
+                    category="BOOKING_STATE",
+                    contract_id=contract.id,
+                    vehicle_id=vehicle.id,
+                    title=f"Đơn đặt xe mới ({code})",
+                    message=(
+                        f"Khách {customer.full_name} vừa tạo đơn cho xe {vehicle.license_plate} "
+                        f"(trạng thái: {contract.status.value})."
+                    ),
+                )
+            self.notif_dal.push(
+                recipient_role="CUSTOMER",
+                recipient_id=customer.id,
+                category="BOOKING_STATE",
+                contract_id=contract.id,
+                vehicle_id=vehicle.id,
+                title=f"Đã tạo đơn {code}",
+                message=f"Đơn thuê xe {vehicle.brand} {vehicle.model} đang ở trạng thái {contract.status.value}.",
+            )
+
             contract_id = contract.id
 
         return self.contract_dal.get_detailed(contract_id)
 
     # -------------------------------------------------------------------------
-    # 4. Chủ xe duyệt / từ chối đơn REQUESTED (khi xe tắt Đặt xe nhanh)
+    # 4. Chủ xe duyệt / từ chối đơn REQUESTED
     # -------------------------------------------------------------------------
     def approve_booking_request(
         self, contract_id: int, payload: BookingApprovalRequest
@@ -417,7 +565,19 @@ class RentalService:
             self.contract_dal.update(contract)
             self.contract_dal.add_state_log(approve_log)
 
-            # Tự động từ chối các đơn REQUESTED khác bị chồng lấn cùng khung giờ trên cùng xe
+            self.notif_dal.push(
+                recipient_role="CUSTOMER",
+                recipient_id=contract.customer_id,
+                category="BOOKING_STATE",
+                contract_id=contract.id,
+                vehicle_id=contract.vehicle_id,
+                title=f"Chủ xe đã duyệt đơn {contract.contract_code}!",
+                message=(
+                    f"Vui lòng chuyển khoản cọc {int(contract.deposit_amount):,}đ trong vòng "
+                    f"{deposit_timeout_min} phút để khóa lịch chính thức."
+                ),
+            )
+
             other_requests = self.contract_dal.list_overlapping_requested_contracts(
                 contract.vehicle_id, start_dt, end_dt, exclude_contract_id=contract.id
             )
@@ -435,6 +595,15 @@ class RentalService:
                     other.cancelled_at = now
                     self.contract_dal.update(other)
                     self.contract_dal.add_state_log(rej_log)
+                    self.notif_dal.push(
+                        recipient_role="CUSTOMER",
+                        recipient_id=other.customer_id,
+                        category="BOOKING_STATE",
+                        contract_id=other.id,
+                        vehicle_id=other.vehicle_id,
+                        title=f"Yêu cầu {other.contract_code} không còn trống lịch",
+                        message=rej_log.reason or "",
+                    )
                 except InvalidBookingTransitionError:
                     continue
 
@@ -472,8 +641,18 @@ class RentalService:
             self.contract_dal.update(contract)
             self.contract_dal.add_state_log(log)
 
+            self.notif_dal.push(
+                recipient_role="CUSTOMER",
+                recipient_id=contract.customer_id,
+                category="BOOKING_STATE",
+                contract_id=contract.id,
+                vehicle_id=contract.vehicle_id,
+                title=f"Đơn {contract.contract_code} bị từ chối",
+                message=f"Lý do từ chủ xe: {payload.reason}",
+            )
+
             if was_holding:
-                self.contract_dal.notify_first_waitlist(
+                self._notify_waitlist_if_freed(
                     contract.vehicle_id,
                     freed_start=contract.start_datetime,
                     freed_end=contract.expected_end_datetime,
@@ -482,7 +661,7 @@ class RentalService:
         return self.contract_dal.get_detailed(contract_id)
 
     # -------------------------------------------------------------------------
-    # 5. Khách gửi bill cọc (`AWAITING_DEPOSIT -> DEPOSIT_SUBMITTED`) & Chủ xe xác nhận (`-> CONFIRMED`)
+    # 5. Khách gửi bill cọc & Chủ xe xác nhận cọc
     # -------------------------------------------------------------------------
     def submit_deposit_proof(
         self, contract_id: int, payload: DepositSubmitRequest
@@ -507,6 +686,17 @@ class RentalService:
             contract.deposit_proof_image_url = payload.deposit_proof_image_url
             self.contract_dal.update(contract)
             self.contract_dal.add_state_log(log)
+
+            if contract.vehicle and contract.vehicle.driver_id:
+                self.notif_dal.push(
+                    recipient_role="DRIVER",
+                    recipient_id=contract.vehicle.driver_id,
+                    category="BOOKING_STATE",
+                    contract_id=contract.id,
+                    vehicle_id=contract.vehicle_id,
+                    title=f"Khách đã gửi biên lai cọc ({contract.contract_code})",
+                    message="Vui lòng kiểm tra tài khoản ngân hàng và bấm Xác nhận cọc.",
+                )
 
         return self.contract_dal.get_detailed(contract_id)
 
@@ -536,6 +726,16 @@ class RentalService:
             contract.deposit_confirmed = True
             self.contract_dal.update(contract)
             self.contract_dal.add_state_log(log)
+
+            self.notif_dal.push(
+                recipient_role="CUSTOMER",
+                recipient_id=contract.customer_id,
+                category="BOOKING_STATE",
+                contract_id=contract.id,
+                vehicle_id=contract.vehicle_id,
+                title=f"Đã xác nhận cọc — Giữ lịch thành công ({contract.contract_code})",
+                message="Chủ xe đã xác nhận tiền cọc. Chuyến xe của bạn đã được giữ lịch chính thức!",
+            )
 
         return self.contract_dal.get_detailed(contract.id)
 
@@ -582,7 +782,6 @@ class RentalService:
                 contract.customer_handover_confirmed = True
                 contract.owner_handover_confirmed = True
 
-            # Khi đủ xác nhận 2 bên (hoặc Admin chốt): đồng bộ nguyên tử CONFIRMED -> ACTIVE & AVAILABLE -> RENTED
             if contract.customer_handover_confirmed and contract.owner_handover_confirmed:
                 vehicle = self.vehicle_dal.get_for_update(contract.vehicle_id)
                 try:
@@ -608,11 +807,242 @@ class RentalService:
                 self.vehicle_dal.add_state_log(v_log)
                 self.contract_dal.add_state_log(c_log)
 
+                self.notif_dal.push(
+                    recipient_role="CUSTOMER",
+                    recipient_id=contract.customer_id,
+                    category="BOOKING_STATE",
+                    contract_id=contract.id,
+                    vehicle_id=vehicle.id,
+                    title=f"Bàn giao hoàn tất — Chúc bạn thượng lộ bình an! ({contract.contract_code})",
+                    message=f"Đồng hồ chuyến xe {vehicle.license_plate} đã bắt đầu chạy.",
+                )
+                if vehicle.driver_id:
+                    self.notif_dal.push(
+                        recipient_role="DRIVER",
+                        recipient_id=vehicle.driver_id,
+                        category="BOOKING_STATE",
+                        contract_id=contract.id,
+                        vehicle_id=vehicle.id,
+                        title=f"Xe {vehicle.license_plate} đã xuất bến ({contract.contract_code})",
+                        message="2 bên đã xác nhận bàn giao xe thành công.",
+                    )
+
             self.contract_dal.update(contract)
         return self.contract_dal.get_detailed(contract.id)
 
     # -------------------------------------------------------------------------
-    # 7. Chính sách hủy theo mốc thời gian & Thương lượng hủy song song
+    # 7. Gia hạn chuyến đi khi đơn đang ACTIVE (Giai đoạn 2.6)
+    # -------------------------------------------------------------------------
+    def _compute_extension_quote(
+        self,
+        contract: RentalContract,
+        requested_end_date: date,
+        requested_end_time: str,
+    ) -> tuple[datetime, datetime, QuoteResult]:
+        if contract.status != ContractStatus.ACTIVE:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Chỉ có thể yêu cầu gia hạn khi chuyến xe đang chạy (ACTIVE).",
+            )
+
+        prev_end_dt = contract.expected_end_datetime or _combine_date_time(
+            contract.expected_end_date, "20:00"
+        )
+        req_end_dt = _combine_date_time(requested_end_date, requested_end_time)
+        if req_end_dt <= prev_end_dt:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Thời điểm trả xe mới phải sau thời điểm kết thúc hiện tại của hợp đồng.",
+            )
+
+        vehicle = contract.vehicle or self.vehicle_dal.get_by_id(contract.vehicle_id)
+        blocked_dates = self.vehicle_dal.list_blocked_dates(
+            vehicle.id, prev_end_dt.date() + timedelta(days=1), requested_end_date
+        )
+        if blocked_dates:
+            b_str = ", ".join(d.strftime("%d/%m/%Y") for d in blocked_dates[:3])
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Không thể gia hạn: Chủ xe đã chặn lịch bận vào ngày {b_str}.",
+            )
+
+        if self.contract_dal.has_overlapping_active_contract(
+            vehicle.id, prev_end_dt, req_end_dt, exclude_contract_id=contract.id
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Không thể gia hạn: Xe đã có khách khác đặt nối tiếp trong khung giờ này.",
+            )
+
+        policies = self.policy_dal.get_policy_map()
+        cal_map = self.vehicle_dal.get_calendar_map(
+            vehicle.id, prev_end_dt.date(), requested_end_date
+        )
+        quote = compute_quote(
+            car=vehicle,
+            start=prev_end_dt,
+            end=req_end_dt,
+            options=QuoteOptions(
+                rental_type=contract.rental_type,
+                pricing_mode=contract.pricing_mode,
+                include_insurance=bool(contract.insurance_fee > 0),
+                delivery_distance_km=0,
+                promo_code=None,
+            ),
+            policies=policies,
+            calendar_map=cal_map,
+        )
+        return prev_end_dt, req_end_dt, quote
+
+    def preview_extension(
+        self, contract_id: int, payload: ExtensionPreviewRequest
+    ) -> QuoteResult:
+        contract = self.contract_dal.get_detailed(contract_id)
+        if not contract:
+            raise HTTPException(status_code=404, detail="Không tìm thấy hợp đồng.")
+        _, _, quote = self._compute_extension_quote(
+            contract, payload.requested_end_date, payload.requested_end_time
+        )
+        return quote
+
+    def request_extension(
+        self, contract_id: int, payload: ExtensionCreateRequest
+    ) -> TripExtension:
+        contract = self.contract_dal.get_detailed(contract_id)
+        if not contract:
+            raise HTTPException(status_code=404, detail="Không tìm thấy hợp đồng.")
+
+        if self.contract_dal.get_pending_extension_for_contract(contract_id):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Hợp đồng này đang có một yêu cầu gia hạn chờ chủ xe duyệt.",
+            )
+
+        prev_end_dt, req_end_dt, quote = self._compute_extension_quote(
+            contract, payload.requested_end_date, payload.requested_end_time
+        )
+
+        with transaction_scope(self.db):
+            ext = self.contract_dal.add_extension(
+                TripExtension(
+                    contract_id=contract.id,
+                    previous_end_date=contract.expected_end_date,
+                    previous_end_datetime=prev_end_dt,
+                    requested_end_date=payload.requested_end_date,
+                    requested_end_datetime=req_end_dt,
+                    extra_days=quote.billable_days,
+                    additional_amount=quote.total_amount,
+                    pricing_breakdown_json=json.dumps(quote.to_dict(), ensure_ascii=False),
+                    customer_note=payload.note,
+                    status=ExtensionStatus.PENDING,
+                )
+            )
+            if contract.vehicle and contract.vehicle.driver_id:
+                self.notif_dal.push(
+                    recipient_role="DRIVER",
+                    recipient_id=contract.vehicle.driver_id,
+                    category="EXTENSION",
+                    contract_id=contract.id,
+                    vehicle_id=contract.vehicle_id,
+                    title=f"Yêu cầu gia hạn chuyến ({contract.contract_code})",
+                    message=(
+                        f"Khách {contract.customer.full_name} xin gia hạn thêm {quote.billable_days} ngày "
+                        f"(đến {req_end_dt.strftime('%H:%M %d/%m/%Y')}), phụ thu {int(quote.total_amount):,}đ."
+                    ),
+                )
+            return ext
+
+    def resolve_extension(
+        self, contract_id: int, extension_id: int, payload: ExtensionResolveRequest
+    ) -> RentalContract:
+        with transaction_scope(self.db, immediate=True):
+            contract = self.contract_dal.get_detailed(contract_id)
+            if not contract:
+                raise HTTPException(status_code=404, detail="Không tìm thấy hợp đồng.")
+
+            ext = self.contract_dal.get_extension_by_id(extension_id)
+            if not ext or ext.contract_id != contract.id:
+                raise HTTPException(status_code=404, detail="Không tìm thấy yêu cầu gia hạn.")
+            if ext.status != ExtensionStatus.PENDING:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Yêu cầu gia hạn này đã được xử lý trước đó.",
+                )
+
+            now = datetime.now()
+            if not payload.approve:
+                ext.status = ExtensionStatus.REJECTED
+                ext.owner_note = payload.note or "Chủ xe không thể gia hạn thêm lịch này."
+                ext.resolved_at = now
+                self.contract_dal.update_extension(ext)
+                self.notif_dal.push(
+                    recipient_role="CUSTOMER",
+                    recipient_id=contract.customer_id,
+                    category="EXTENSION",
+                    contract_id=contract.id,
+                    vehicle_id=contract.vehicle_id,
+                    title=f"Từ chối gia hạn chuyến ({contract.contract_code})",
+                    message=f"Chủ xe từ chối gia hạn: {ext.owner_note}",
+                )
+                return self.contract_dal.get_detailed(contract.id)
+
+            # Khóa dòng xe & kiểm tra lại chồng lấn trong CÙNG transaction trước khi chốt gia hạn
+            self.vehicle_dal.get_for_update(contract.vehicle_id)
+            req_hm = ext.requested_end_datetime.strftime("%H:%M")
+            _, req_end_dt, quote = self._compute_extension_quote(
+                contract, ext.requested_end_date, req_hm
+            )
+
+            contract.expected_end_date = ext.requested_end_date
+            contract.expected_end_datetime = req_end_dt
+            contract.base_rental_fee += quote.base_rental_fee
+            contract.duration_discount += quote.duration_discount
+            contract.driver_fee += quote.driver_fee
+            contract.insurance_fee += quote.insurance_fee
+            contract.platform_service_fee += quote.platform_service_fee
+            contract.total_amount += quote.total_amount
+            contract.remaining_amount_on_pickup += quote.total_amount
+            contract.amount_due_on_return = contract.total_amount - contract.deposit_amount
+
+            ext.additional_amount = quote.total_amount
+            ext.pricing_breakdown_json = json.dumps(quote.to_dict(), ensure_ascii=False)
+            ext.status = ExtensionStatus.APPROVED
+            ext.owner_note = payload.note or "Đã đồng ý gia hạn chuyến xe."
+            ext.resolved_at = now
+            self.contract_dal.update_extension(ext)
+            self.contract_dal.update(contract)
+
+            self.contract_dal.add_state_log(
+                ContractStateLog(
+                    contract_id=contract.id,
+                    from_status=ContractStatus.ACTIVE,
+                    to_status=ContractStatus.ACTIVE,
+                    trigger="EXTEND_TRIP",
+                    actor_role="DRIVER",
+                    actor_name=payload.actor_name,
+                    reason=(
+                        f"Đồng ý gia hạn đến {req_end_dt.strftime('%H:%M %d/%m/%Y')} "
+                        f"(+{int(quote.total_amount):,}đ)"
+                    ),
+                )
+            )
+            self.notif_dal.push(
+                recipient_role="CUSTOMER",
+                recipient_id=contract.customer_id,
+                category="EXTENSION",
+                contract_id=contract.id,
+                vehicle_id=contract.vehicle_id,
+                title=f"Gia hạn chuyến thành công ({contract.contract_code})",
+                message=(
+                    f"Hạn trả xe mới: {req_end_dt.strftime('%H:%M %d/%m/%Y')}. "
+                    f"Tiền thuê cộng thêm: {int(quote.total_amount):,}đ."
+                ),
+            )
+
+        return self.contract_dal.get_detailed(contract_id)
+
+    # -------------------------------------------------------------------------
+    # 8. Chính sách hủy theo mốc thời gian & Thương lượng hủy song song
     # -------------------------------------------------------------------------
     def preview_cancellation(
         self, contract_id: int, cancelled_by: str = "CUSTOMER"
@@ -665,8 +1095,30 @@ class RentalService:
                 self.contract_dal.update(contract)
                 self.contract_dal.add_state_log(c_log)
 
+                # Thông báo cho bên đối ứng
+                if actor_role == "CUSTOMER" and contract.vehicle and contract.vehicle.driver_id:
+                    self.notif_dal.push(
+                        recipient_role="DRIVER",
+                        recipient_id=contract.vehicle.driver_id,
+                        category="BOOKING_STATE",
+                        contract_id=contract.id,
+                        vehicle_id=contract.vehicle_id,
+                        title=f"Khách đã hủy đơn {contract.contract_code}",
+                        message=f"Lý do: {payload.reason}. Hoàn cọc theo chính sách: {int(refund_quote.refund_amount):,}đ.",
+                    )
+                else:
+                    self.notif_dal.push(
+                        recipient_role="CUSTOMER",
+                        recipient_id=contract.customer_id,
+                        category="BOOKING_STATE",
+                        contract_id=contract.id,
+                        vehicle_id=contract.vehicle_id,
+                        title=f"Đơn {contract.contract_code} đã bị hủy",
+                        message=f"{refund_quote.explanation} Lý do: {payload.reason}",
+                    )
+
                 if was_holding:
-                    self.contract_dal.notify_first_waitlist(
+                    self._notify_waitlist_if_freed(
                         contract.vehicle_id,
                         freed_start=contract.start_datetime,
                         freed_end=contract.expected_end_datetime,
@@ -697,6 +1149,16 @@ class RentalService:
                         proposed_refund_amount=payload.proposed_refund_amount,
                     )
                 )
+                if contract.vehicle and contract.vehicle.driver_id:
+                    self.notif_dal.push(
+                        recipient_role="DRIVER",
+                        recipient_id=contract.vehicle.driver_id,
+                        category="BOOKING_STATE",
+                        contract_id=contract.id,
+                        vehicle_id=contract.vehicle_id,
+                        title=f"Khách gửi thương lượng hủy ({contract.contract_code})",
+                        message=f"Lý do: {payload.reason}",
+                    )
             else:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
@@ -734,7 +1196,7 @@ class RentalService:
                 contract.refund_amount = min(contract.deposit_amount, payload.refund_amount)
                 contract.cancelled_by = "CUSTOMER"
                 contract.cancelled_at = datetime.now()
-                self.contract_dal.notify_first_waitlist(
+                self._notify_waitlist_if_freed(
                     contract.vehicle_id,
                     freed_start=contract.start_datetime,
                     freed_end=contract.expected_end_datetime,
@@ -757,27 +1219,59 @@ class RentalService:
                     proposed_refund_amount=payload.refund_amount if payload.accept else None,
                 )
             )
+            self.notif_dal.push(
+                recipient_role="CUSTOMER",
+                recipient_id=contract.customer_id,
+                category="BOOKING_STATE",
+                contract_id=contract.id,
+                vehicle_id=contract.vehicle_id,
+                title=f"Phản hồi thương lượng hủy ({contract.contract_code})",
+                message=msg_text,
+            )
         return self.contract_dal.get_detailed(contract.id)
 
     def post_contract_message(
         self, contract_id: int, payload: ContractMessageCreate
     ) -> ContractMessage:
-        contract = self.contract_dal.get_by_id(contract_id)
+        contract = self.contract_dal.get_detailed(contract_id)
         if not contract:
             raise HTTPException(status_code=404, detail="Không tìm thấy hợp đồng.")
+        role_up = payload.sender_role.upper()
         with transaction_scope(self.db):
-            return self.contract_dal.add_message(
+            msg = self.contract_dal.add_message(
                 ContractMessage(
                     contract_id=contract_id,
-                    sender_role=payload.sender_role.upper(),
+                    sender_role=role_up,
                     sender_name=payload.sender_name,
                     message=payload.message,
                     proposed_refund_amount=payload.proposed_refund_amount,
                 )
             )
+            # Thông báo tin nhắn mới cho phía còn lại
+            if role_up == "CUSTOMER" and contract.vehicle and contract.vehicle.driver_id:
+                self.notif_dal.push(
+                    recipient_role="DRIVER",
+                    recipient_id=contract.vehicle.driver_id,
+                    category="MESSAGE",
+                    contract_id=contract.id,
+                    vehicle_id=contract.vehicle_id,
+                    title=f"Tin nhắn mới từ khách ({contract.contract_code})",
+                    message=f"{payload.sender_name}: {payload.message[:120]}",
+                )
+            elif role_up in ("DRIVER", "ADMIN"):
+                self.notif_dal.push(
+                    recipient_role="CUSTOMER",
+                    recipient_id=contract.customer_id,
+                    category="MESSAGE",
+                    contract_id=contract.id,
+                    vehicle_id=contract.vehicle_id,
+                    title=f"Tin nhắn mới từ {payload.sender_name} ({contract.contract_code})",
+                    message=payload.message[:120],
+                )
+            return msg
 
     # -------------------------------------------------------------------------
-    # 8. Quyết toán & Nghiệm thu trả xe (`ACTIVE -> COMPLETED` + `RENTED -> AVAILABLE | MAINTENANCE`)
+    # 9. Quyết toán & Nghiệm thu trả xe (`ACTIVE -> COMPLETED`)
     # -------------------------------------------------------------------------
     def _to_extra_fee_preview(self, settlement: SettlementResult) -> ExtraFeePreview:
         return ExtraFeePreview(
@@ -863,8 +1357,9 @@ class RentalService:
             except (InvalidStateTransitionError, InvalidBookingTransitionError) as exc:
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
 
+            now = datetime.now()
             contract.actual_return_date = payload.actual_return_date
-            contract.actual_return_at = datetime.now()
+            contract.actual_return_at = now
             contract.return_odometer = payload.return_odometer
             contract.return_fuel_percent = payload.return_fuel_percent
             contract.return_notes = payload.return_notes
@@ -901,12 +1396,107 @@ class RentalService:
                     )
                 )
 
-            # Nếu trả xe sớm giải phóng ngày còn lại -> thông báo Hàng chờ
+            self.notif_dal.push(
+                recipient_role="CUSTOMER",
+                recipient_id=contract.customer_id,
+                category="BOOKING_STATE",
+                contract_id=contract.id,
+                vehicle_id=vehicle.id,
+                title=f"Quyết toán hoàn tất ({contract.contract_code})",
+                message="Chuyến xe đã kết thúc. Hãy để lại đánh giá trải nghiệm chuyến đi của bạn!",
+            )
+
             if settlement.early_return_unused_days > 0:
-                self.contract_dal.notify_first_waitlist(
+                self._notify_waitlist_if_freed(
                     vehicle.id,
-                    freed_start=contract.actual_return_at,
+                    freed_start=now,
                     freed_end=contract.expected_end_datetime,
                 )
 
         return self.contract_dal.get_detailed(contract.id)
+
+    # -------------------------------------------------------------------------
+    # 10. Đánh giá 2 chiều sau COMPLETED (mỗi bên 1 lần, có hạn thời gian - Giai đoạn 2.7)
+    # -------------------------------------------------------------------------
+    def submit_two_way_review(
+        self,
+        contract_id: int,
+        payload: ContractReviewCreateRequest,
+        now: Optional[datetime] = None,
+    ) -> Review:
+        contract = self.contract_dal.get_detailed(contract_id)
+        if not contract:
+            raise HTTPException(status_code=404, detail="Không tìm thấy hợp đồng.")
+        if contract.status != ContractStatus.COMPLETED:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Chỉ được phép gửi đánh giá sau khi chuyến đi đã hoàn tất (COMPLETED).",
+            )
+
+        role = payload.reviewer_role.strip().upper()
+        if role == "DRIVER":
+            role = "OWNER"
+        if role not in ("CUSTOMER", "OWNER"):
+            raise HTTPException(status_code=400, detail="reviewer_role phải là CUSTOMER hoặc OWNER.")
+
+        eval_now = now or datetime.now()
+        window_days = int(self.policy_dal.get_float("review_window_days") or 14)
+        completed_at = contract.actual_return_at or contract.created_at
+        if eval_now > completed_at + timedelta(days=window_days):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Đã quá thời hạn {window_days} ngày để gửi đánh giá cho chuyến đi này.",
+            )
+
+        if self.vehicle_dal.get_review_by_contract_and_role(contract.id, role):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Bạn đã gửi đánh giá cho hợp đồng này rồi (mỗi bên chỉ đánh giá 1 lần).",
+            )
+
+        with transaction_scope(self.db):
+            target_cid = contract.customer_id if role == "OWNER" else None
+            review = Review(
+                vehicle_id=contract.vehicle_id,
+                contract_id=contract.id,
+                reviewer_role=role,
+                target_customer_id=target_cid,
+                author_name=payload.author_name,
+                rating=payload.rating,
+                comment=payload.comment,
+                created_at=eval_now,
+            )
+            self.vehicle_dal.add_review(review)
+
+            if role == "CUSTOMER":
+                vehicle = self.vehicle_dal.get_by_id(contract.vehicle_id)
+                if vehicle:
+                    vehicle.rating = self.vehicle_dal.compute_average_rating(vehicle.id)
+                    self.vehicle_dal.update(vehicle)
+                    if vehicle.driver_id:
+                        self.notif_dal.push(
+                            recipient_role="DRIVER",
+                            recipient_id=vehicle.driver_id,
+                            category="BOOKING_STATE",
+                            contract_id=contract.id,
+                            vehicle_id=vehicle.id,
+                            title=f"Khách hàng vừa đánh giá {payload.rating}★ ({contract.contract_code})",
+                            message=payload.comment[:140],
+                        )
+            else:
+                customer = self.auth_dal.get_customer_by_id(contract.customer_id)
+                if customer:
+                    customer.rating_as_renter = self.vehicle_dal.compute_customer_average_rating(
+                        customer.id
+                    )
+                    self.auth_dal.update_customer(customer)
+                    self.notif_dal.push(
+                        recipient_role="CUSTOMER",
+                        recipient_id=customer.id,
+                        category="BOOKING_STATE",
+                        contract_id=contract.id,
+                        vehicle_id=contract.vehicle_id,
+                        title=f"Chủ xe vừa đánh giá bạn {payload.rating}★ ({contract.contract_code})",
+                        message=payload.comment[:140],
+                    )
+            return review

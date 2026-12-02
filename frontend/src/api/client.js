@@ -31,6 +31,17 @@ export const api = {
   getProfile: (userId) => request(`/auth/profile/${userId}`),
   updateProfile: (userId, payload) =>
     request(`/auth/profile/${userId}`, { method: "PUT", body: JSON.stringify(payload) }),
+  getLicenseRules: () => request("/auth/license-rules"),
+  submitCustomerLicense: (customerId, payload) =>
+    request(`/auth/customers/${customerId}/submit-license`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  reviewCustomerLicense: (customerId, payload) =>
+    request(`/auth/customers/${customerId}/review-license`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   getCustomers: () => request("/auth/customers"),
   getDrivers: () => request("/auth/drivers"),
   askChatbot: (message, history = []) =>
@@ -64,6 +75,16 @@ export const api = {
   getVehicleDetail: (id) => request(`/vehicles/${id}`),
   createVehicle: (payload) =>
     request("/vehicles", { method: "POST", body: JSON.stringify(payload) }),
+  reviewVehicleListing: (vehicleId, payload) =>
+    request(`/vehicles/${vehicleId}/review-listing`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateVehicleListingSettings: (vehicleId, payload) =>
+    request(`/vehicles/${vehicleId}/listing-settings`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
   uploadVehicleMedia: async (file) => {
     if (SUPABASE_URL && SUPABASE_KEY) {
       const ext = file.name.split(".").pop()?.toLowerCase() || "bin";
@@ -158,6 +179,26 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  previewExtension: (contractId, payload) =>
+    request(`/contracts/${contractId}/extensions/preview`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  requestExtension: (contractId, payload) =>
+    request(`/contracts/${contractId}/extensions`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  resolveExtension: (contractId, extensionId, payload) =>
+    request(`/contracts/${contractId}/extensions/${extensionId}/resolve`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  submitContractReview: (contractId, payload) =>
+    request(`/contracts/${contractId}/reviews`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   previewCancellation: (contractId, cancelledBy = "CUSTOMER") =>
     request(`/contracts/${contractId}/cancel-preview?cancelled_by=${encodeURIComponent(cancelledBy)}`),
   cancelContract: (contractId, payload) =>
@@ -196,6 +237,11 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(payload),
     }),
+  upsertVehicleCalendarBulk: (vehicleId, payload) =>
+    request(`/vehicles/${vehicleId}/calendar/bulk`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
   getVehicleSchedule: (vehicleId) => request(`/vehicles/${vehicleId}/schedule`),
   getVehicleWaitlist: (vehicleId) => request(`/vehicles/${vehicleId}/waitlist`),
   joinVehicleWaitlist: (vehicleId, payload) =>
@@ -203,4 +249,20 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  getNotifications: (role, recipientId) => {
+    const qs = new URLSearchParams({ role });
+    if (recipientId !== undefined && recipientId !== null) {
+      qs.set("recipient_id", String(recipientId));
+    }
+    return request(`/notifications?${qs.toString()}`);
+  },
+  markNotificationRead: (id) =>
+    request(`/notifications/${id}/read`, { method: "POST" }),
+  markAllNotificationsRead: (role, recipientId) => {
+    const qs = new URLSearchParams({ role });
+    if (recipientId !== undefined && recipientId !== null) {
+      qs.set("recipient_id", String(recipientId));
+    }
+    return request(`/notifications/read-all?${qs.toString()}`, { method: "POST" });
+  },
 };

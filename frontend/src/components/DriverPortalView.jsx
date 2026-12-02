@@ -1,26 +1,43 @@
 import { useState } from "react";
 import {
+  Calendar,
   Camera,
   Car,
   CheckCircle2,
   FileText,
   LogOut,
   MessageSquare,
+  PauseCircle,
+  PlayCircle,
   PlusCircle,
   QrCode,
   Save,
+  Star,
   Trash2,
   Upload,
   User,
   Video,
+  Zap,
 } from "lucide-react";
 import { api } from "../api/client";
-import { CONTRACT_STATUS_META, RENTAL_TYPE_LABEL, STATUS_META, formatDate, formatVND } from "../utils/format";
+import {
+  CONTRACT_STATUS_META,
+  LICENSE_CLASS_OPTIONS_2024,
+  LISTING_STATUS_META,
+  RENTAL_TYPE_LABEL,
+  STATUS_META,
+  formatDate,
+  formatDateTime,
+  formatVND,
+} from "../utils/format";
 import ContractChatModal from "./ContractChatModal";
 import HandoverConfirmModal from "./HandoverConfirmModal";
 import LiveRentalTimer from "./LiveRentalTimer";
 import MessagesInboxView from "./MessagesInboxView";
+import NotificationBell from "./NotificationBell";
+import OwnerCalendarModal from "./OwnerCalendarModal";
 import ReturnCheckoutModal from "./ReturnCheckoutModal";
+import TwoWayReviewModal from "./TwoWayReviewModal";
 
 const PHOTO_SLOTS = [
   "1. Mặt trước xe",
@@ -69,6 +86,8 @@ export default function DriverPortalView({
   const [handoverContract, setHandoverContract] = useState(null);
   const [chatContract, setChatContract] = useState(null);
   const [checkoutContract, setCheckoutContract] = useState(null);
+  const [calendarVehicle, setCalendarVehicle] = useState(null);
+  const [reviewContract, setReviewContract] = useState(null);
 
   const [profileForm, setProfileForm] = useState({
     full_name: driver.full_name || auth.full_name || "",
@@ -184,6 +203,43 @@ export default function DriverPortalView({
         actor_name: profileForm.full_name,
         reason: reason.trim(),
       });
+      onRefresh();
+    } catch (err) {
+      window.alert(err.message);
+    }
+  };
+
+  const handleResolveExtension = async (contractId, extId, approve) => {
+    const note = approve
+      ? "Chủ xe đồng ý gia hạn chuyến"
+      : window.prompt("Nhập lý do từ chối gia hạn chuyến:", "Xe đã có lịch bận sau đó") || "";
+    if (!approve && !note) return;
+    try {
+      await api.resolveExtension(contractId, extId, {
+        approve,
+        actor_name: profileForm.full_name,
+        note,
+      });
+      onRefresh();
+    } catch (err) {
+      window.alert(err.message);
+    }
+  };
+
+  const handleToggleInstantBook = async (v) => {
+    try {
+      await api.updateVehicleListingSettings(v.id, {
+        instant_book: !v.instant_book,
+      });
+      onRefresh();
+    } catch (err) {
+      window.alert(err.message);
+    }
+  };
+
+  const handleListingAction = async (v, action) => {
+    try {
+      await api.updateVehicleListingSettings(v.id, { action });
       onRefresh();
     } catch (err) {
       window.alert(err.message);
@@ -316,7 +372,9 @@ export default function DriverPortalView({
         gallery_images: uploadedPhotos,
         walkaround_video_url: walkaroundVideoUrl,
       });
-      setVehicleMsg("Đăng ký xe thành công! Xe đã sẵn sàng trên hệ thống Nhà Xe Chí Tường.");
+      setVehicleMsg(
+        "Đã gửi hồ sơ đăng ký xe! Xe đang ở trạng thái Chờ Admin phê duyệt trước khi hiển thị công khai trên trang tìm kiếm."
+      );
       setVehicleForm((prev) => ({ ...prev, brand: "", model: "", license_plate: "", vehicle_address: "" }));
       setVehiclePhotos([null, null, null, null, null]);
       setWalkaroundVideoUrl("");
@@ -461,15 +519,23 @@ export default function DriverPortalView({
           </div>
 
           <div className="text-sm font-bold text-[#131b2e]">
-            Tài xế: {profileForm.full_name} (Hạng {profileForm.license_class})
+            Tài xế / Chủ xe: {profileForm.full_name} (Hạng {profileForm.license_class})
+            {driver.penalty_points > 0 && (
+              <span className="ml-2 rounded-full bg-rose-100 px-2 py-0.5 text-[11px] text-rose-700">
+                Điểm phạt: {driver.penalty_points}
+              </span>
+            )}
           </div>
 
-          <button
-            onClick={onLogout}
-            className="flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 lg:hidden"
-          >
-            <LogOut className="h-3.5 w-3.5" /> Đăng xuất
-          </button>
+          <div className="flex items-center gap-2">
+            <NotificationBell role="DRIVER" recipientId={driver.id} />
+            <button
+              onClick={onLogout}
+              className="flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 lg:hidden"
+            >
+              <LogOut className="h-3.5 w-3.5" /> Đăng xuất
+            </button>
+          </div>
         </header>
 
         <main className="mx-auto w-full max-w-5xl flex-1 p-4 sm:p-6">
@@ -1091,7 +1157,49 @@ export default function DriverPortalView({
                               Nghiệm thu & Trả xe (+ Ảnh)
                             </button>
                           )}
+
+                          {c.status === "COMPLETED" &&
+                            !(c.reviews || []).some((r) => r.reviewer_role === "OWNER") && (
+                              <button
+                                onClick={() => setReviewContract(c)}
+                                className="flex items-center gap-1.5 rounded-xl bg-amber-500 px-3.5 py-2 text-xs font-bold text-white hover:bg-amber-600"
+                              >
+                                <Star className="h-3.5 w-3.5" /> Đánh giá Khách thuê
+                              </button>
+                            )}
                         </div>
+
+                        {/* Xử lý yêu cầu gia hạn chuyến từ khách */}
+                        {(c.extensions || [])
+                          .filter((ext) => ext.status === "PENDING")
+                          .map((ext) => (
+                            <div
+                              key={ext.id}
+                              className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-200 bg-indigo-50 p-3 text-xs text-indigo-900"
+                            >
+                              <div>
+                                <strong>Yêu cầu gia hạn chuyến:</strong> đến{" "}
+                                <strong>{formatDateTime(ext.requested_end_datetime)}</strong> (+
+                                {ext.extra_days} ngày • phụ thu{" "}
+                                <strong>{formatVND(ext.additional_amount)}</strong>)
+                                {ext.customer_note ? ` — "${ext.customer_note}"` : ""}
+                              </div>
+                              <div className="flex gap-2">
+                                <button
+                                  onClick={() => handleResolveExtension(c.id, ext.id, true)}
+                                  className="rounded-lg bg-emerald-600 px-3 py-1.5 font-bold text-white hover:bg-emerald-700"
+                                >
+                                  Đồng ý gia hạn
+                                </button>
+                                <button
+                                  onClick={() => handleResolveExtension(c.id, ext.id, false)}
+                                  className="rounded-lg border border-rose-300 bg-white px-3 py-1.5 font-bold text-rose-700 hover:bg-rose-50"
+                                >
+                                  Từ chối
+                                </button>
+                              </div>
+                            </div>
+                          ))}
                       </div>
                     );
                   })}
@@ -1118,27 +1226,95 @@ export default function DriverPortalView({
               ) : (
                 <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
                   {myVehicles.map((v) => {
-                    const meta = STATUS_META[v.status];
+                    const meta = STATUS_META[v.status] || STATUS_META.AVAILABLE;
+                    const listingMeta =
+                      LISTING_STATUS_META[v.listing_status || "APPROVED"] ||
+                      LISTING_STATUS_META.APPROVED;
                     return (
                       <div key={v.id} className="rounded-xl border border-slate-200 p-4 text-xs">
-                        <div className="flex items-start justify-between">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
                           <div>
                             <div className="text-sm font-bold text-slate-900">
                               {v.brand} {v.model} ({v.year})
                             </div>
                             <div className="font-mono font-semibold text-[#00236f]">
-                              {v.license_plate} &bull; {RENTAL_TYPE_LABEL[v.rental_type]}
+                              {v.license_plate} &bull; {RENTAL_TYPE_LABEL[v.rental_type]} &bull;{" "}
+                              {v.rating} ★ ({v.trips_count} chuyến)
                             </div>
                           </div>
-                          <span className={`rounded-full border px-2 py-0.5 font-semibold ${meta.badge}`}>
-                            {meta.label}
-                          </span>
+                          <div className="flex flex-col items-end gap-1">
+                            <span className={`rounded-full border px-2 py-0.5 font-semibold ${meta.badge}`}>
+                              Vận hành: {meta.label}
+                            </span>
+                            <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${listingMeta.cls}`}>
+                              {listingMeta.label}
+                            </span>
+                          </div>
                         </div>
+
+                        {v.listing_status === "REJECTED" && v.listing_reject_reason && (
+                          <div className="mt-2 rounded-lg bg-rose-50 px-2.5 py-1.5 text-[11px] font-semibold text-rose-700">
+                            Lý do từ chối: {v.listing_reject_reason}
+                          </div>
+                        )}
+
                         <div className="mt-2 space-y-1 text-slate-600">
-                          <div>Nhiên liệu: {v.fuel_type} &bull; {v.transmission}</div>
-                          <div>Chủ xe: {v.owner_name || "—"}</div>
+                          <div>Nhiên liệu: {v.fuel_type} &bull; {v.transmission} &bull; {v.seats} chỗ</div>
                           <div>Địa chỉ xe: {v.vehicle_address || `${v.location_district}, ${v.location_city}`}</div>
-                          <div>Đơn giá: <strong>{formatVND(v.daily_rate)}/ngày</strong></div>
+                          <div>Đơn giá gốc: <strong>{formatVND(v.daily_rate)}/ngày</strong></div>
+                        </div>
+
+                        <div className="mt-3 flex flex-wrap gap-2 border-t border-slate-100 pt-3">
+                          <button
+                            type="button"
+                            onClick={() => setCalendarVehicle(v)}
+                            className="flex items-center gap-1 rounded-lg bg-[#00236f] px-2.5 py-1.5 font-semibold text-white hover:bg-[#1e3a8a]"
+                          >
+                            <Calendar className="h-3.5 w-3.5" /> Lịch bận & Giá theo ngày
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handleToggleInstantBook(v)}
+                            className={`flex items-center gap-1 rounded-lg border px-2.5 py-1.5 font-semibold ${
+                              v.instant_book !== false
+                                ? "border-emerald-300 bg-emerald-50 text-emerald-800"
+                                : "border-slate-200 bg-slate-50 text-slate-600"
+                            }`}
+                          >
+                            <Zap className="h-3.5 w-3.5" />
+                            {v.instant_book !== false ? "Đặt nhanh: BẬT" : "Đặt nhanh: TẮT"}
+                          </button>
+
+                          {v.listing_status === "APPROVED" && (
+                            <button
+                              type="button"
+                              onClick={() => handleListingAction(v, "PAUSE")}
+                              className="flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-semibold text-slate-700 hover:bg-slate-50"
+                            >
+                              <PauseCircle className="h-3.5 w-3.5" /> Tạm ẩn
+                            </button>
+                          )}
+
+                          {v.listing_status === "PAUSED" && (
+                            <button
+                              type="button"
+                              onClick={() => handleListingAction(v, "RESUME")}
+                              className="flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 font-semibold text-white hover:bg-emerald-700"
+                            >
+                              <PlayCircle className="h-3.5 w-3.5" /> Mở nhận khách
+                            </button>
+                          )}
+
+                          {(v.listing_status === "DRAFT" || v.listing_status === "REJECTED") && (
+                            <button
+                              type="button"
+                              onClick={() => handleListingAction(v, "SUBMIT_REVIEW")}
+                              className="rounded-lg bg-amber-600 px-2.5 py-1.5 font-semibold text-white hover:bg-amber-700"
+                            >
+                              Gửi duyệt lại
+                            </button>
+                          )}
                         </div>
                       </div>
                     );
@@ -1210,11 +1386,11 @@ export default function DriverPortalView({
                     value={profileForm.license_class}
                     onChange={(e) => setProfileForm({ ...profileForm, license_class: e.target.value })}
                   >
-                    <option value="B1">Hạng B1</option>
-                    <option value="B2">Hạng B2</option>
-                    <option value="C">Hạng C</option>
-                    <option value="D">Hạng D</option>
-                    <option value="E">Hạng E</option>
+                    {LICENSE_CLASS_OPTIONS_2024.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
                   </select>
                 </div>
                 <div className="sm:col-span-2">
@@ -1334,6 +1510,27 @@ export default function DriverPortalView({
           onClose={() => setCheckoutContract(null)}
           onSuccess={() => {
             setCheckoutContract(null);
+            onRefresh();
+          }}
+        />
+      )}
+
+      {calendarVehicle && (
+        <OwnerCalendarModal
+          vehicle={calendarVehicle}
+          onClose={() => setCalendarVehicle(null)}
+          onUpdated={onRefresh}
+        />
+      )}
+
+      {reviewContract && (
+        <TwoWayReviewModal
+          contract={reviewContract}
+          reviewerRole="OWNER"
+          authorName={profileForm.full_name}
+          onClose={() => setReviewContract(null)}
+          onSuccess={() => {
+            setReviewContract(null);
             onRefresh();
           }}
         />

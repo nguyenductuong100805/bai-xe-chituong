@@ -97,6 +97,8 @@ DEFAULT_POLICY_CONFIGS: Dict[str, Tuple[float, str]] = {
     "overtime_full_day_threshold_hours": (5.0, "Số giờ trả xe trễ vượt ngưỡng này sẽ tính tròn thêm 1 ngày thuê"),
     "early_return_unused_fee_rate": (0.20, "Tỷ lệ phí giữ lịch trên phần ngày chưa sử dụng khi trả xe sớm (20%)"),
     "fuel_fee_per_10_percent": (150000.0, "Đơn giá bù nhiên liệu thiếu cho mỗi 10% bình xăng/pin (VNĐ)"),
+    "review_window_days": (14.0, "Số ngày tối đa sau khi hoàn tất chuyến đi được phép gửi đánh giá 2 chiều"),
+    "pickup_return_reminder_hours": (3.0, "Số giờ trước lúc nhận/trả xe hệ thống gửi thông báo nhắc lịch"),
 }
 
 # Danh sách ngày lễ cố định theo dương lịch (MM-DD) để tính giá ngày lễ mặc định

@@ -217,6 +217,53 @@ export default function VehicleDetailModal({ vehicleId, onClose, onBook }) {
             </div>
 
             {/* Chính sách & Phụ phí từ Chủ xe */}
+            {detail.owner_metrics && (
+              <div className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4">
+                <h4 className="mb-2.5 flex items-center gap-2 text-sm font-bold text-emerald-900">
+                  <Star className="h-4 w-4 fill-amber-400 text-amber-500" />
+                  Chỉ số uy tín Chủ xe ({detail.owner_name || detail.driver_name || "Đối tác"})
+                </h4>
+                <div className="grid grid-cols-2 gap-2.5 text-xs sm:grid-cols-3">
+                  <div className="rounded-xl bg-white p-2.5">
+                    <div className="text-slate-500">Điểm đánh giá TB</div>
+                    <div className="mt-0.5 text-sm font-extrabold text-amber-600">
+                      {detail.owner_metrics.avg_rating} ★ ({detail.owner_metrics.total_reviews} đánh giá)
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-white p-2.5">
+                    <div className="text-slate-500">Số chuyến hoàn tất</div>
+                    <div className="mt-0.5 text-sm font-extrabold text-slate-900">
+                      {detail.owner_metrics.completed_trips} chuyến
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-white p-2.5">
+                    <div className="text-slate-500">Tỷ lệ phản hồi</div>
+                    <div className="mt-0.5 text-sm font-extrabold text-emerald-700">
+                      {detail.owner_metrics.response_rate}% (~{detail.owner_metrics.avg_response_minutes} phút)
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-white p-2.5">
+                    <div className="text-slate-500">Tỷ lệ đồng ý cho thuê</div>
+                    <div className="mt-0.5 text-sm font-extrabold text-[#00236f]">
+                      {detail.owner_metrics.acceptance_rate}%
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-white p-2.5">
+                    <div className="text-slate-500">Tỷ lệ chủ xe hủy chuyến</div>
+                    <div className="mt-0.5 text-sm font-extrabold text-slate-900">
+                      {detail.owner_metrics.cancellation_rate}%
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-white p-2.5">
+                    <div className="text-slate-500">Chế độ nhận đơn</div>
+                    <div className="mt-0.5 text-sm font-extrabold text-emerald-700">
+                      {detail.instant_book !== false ? "⚡ Đặt xe nhanh" : "Duyệt thủ công"}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
             <div className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4">
               <h4 className="mb-2 text-sm font-bold text-slate-900">
                 Thông tin & Phụ phí từ Chủ xe cung cấp

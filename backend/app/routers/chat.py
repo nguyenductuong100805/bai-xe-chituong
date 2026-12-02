@@ -27,7 +27,7 @@ class ChatRequest(BaseModel):
 
 
 def _build_system_context(db: Session) -> str:
-    vehicles = VehicleDAL(db).list_all_ordered()
+    vehicles = VehicleDAL(db).list_all_ordered(public_only=True)
     policies = PolicyDAL(db).get_policy_map()
     deposit_pct = int(policies.get("deposit_rate", 0.30) * 100)
     grace_h = policies.get("free_cancel_grace_hours", 1.0)

@@ -10,11 +10,12 @@ import {
   X,
 } from "lucide-react";
 import { api } from "../api/client";
-import { RENTAL_TYPE_LABEL, STATUS_META, formatVND } from "../utils/format";
+import { LISTING_STATUS_META, RENTAL_TYPE_LABEL, STATUS_META, formatVND } from "../utils/format";
 
 export default function FleetManagementView({ vehicles, onRefresh, onBookVehicle }) {
   const [filterType, setFilterType] = useState("");
   const [filterStatus, setFilterStatus] = useState("");
+  const [filterListingStatus, setFilterListingStatus] = useState("");
   const [keyword, setKeyword] = useState("");
   const [viewMode, setViewMode] = useState("TABLE"); // TABLE | GRID
   const [showAddModal, setShowAddModal] = useState(false);
@@ -49,16 +50,36 @@ export default function FleetManagementView({ vehicles, onRefresh, onBookVehicle
   const maintCount = vehicles.filter((v) => v.status === "MAINTENANCE").length;
   const selfDriveCount = vehicles.filter((v) => v.rental_type === "SELF_DRIVE").length;
   const withDriverCount = vehicles.filter((v) => v.rental_type === "WITH_DRIVER").length;
+  const pendingReviewCount = vehicles.filter((v) => v.listing_status === "PENDING_REVIEW").length;
 
   const filtered = vehicles.filter((v) => {
     if (filterType && v.rental_type !== filterType) return false;
     if (filterStatus && v.status !== filterStatus) return false;
+    if (filterListingStatus && (v.listing_status || "APPROVED") !== filterListingStatus) return false;
     if (keyword) {
       const kw = keyword.toLowerCase();
       if (!`${v.license_plate} ${v.brand} ${v.model}`.toLowerCase().includes(kw)) return false;
     }
     return true;
   });
+
+  const handleReviewListing = async (v, approve) => {
+    setErrorMsg("");
+    let rejectReason = null;
+    if (!approve) {
+      rejectReason = window.prompt("Nhập lý do từ chối duyệt đăng xe (tối thiểu 3 ký tự):");
+      if (!rejectReason || rejectReason.trim().length < 3) return;
+    }
+    try {
+      await api.reviewVehicleListing(v.id, {
+        approve,
+        reject_reason: rejectReason,
+      });
+      onRefresh();
+    } catch (err) {
+      setErrorMsg(err.message);
+    }
+  };
 
   const handleSendMaintenance = async (v) => {
     setErrorMsg("");
@@ -213,10 +234,23 @@ export default function FleetManagementView({ vehicles, onRefresh, onBookVehicle
             value={filterStatus}
             onChange={(e) => setFilterStatus(e.target.value)}
           >
-            <option value="">Trạng thái: Toàn bộ</option>
+            <option value="">Vận hành: Toàn bộ</option>
             <option value="AVAILABLE">Sẵn sàng giao (Rảnh)</option>
             <option value="RENTED">Đang thuê</option>
             <option value="MAINTENANCE">Đang bảo trì</option>
+          </select>
+
+          <select
+            className="rounded-xl border border-amber-300 bg-amber-50/50 px-3 py-1.5 text-xs font-semibold text-slate-800"
+            value={filterListingStatus}
+            onChange={(e) => setFilterListingStatus(e.target.value)}
+          >
+            <option value="">Tin đăng: Toàn bộ</option>
+            <option value="PENDING_REVIEW">Chờ Admin duyệt ({pendingReviewCount})</option>
+            <option value="APPROVED">Đã duyệt hiển thị</option>
+            <option value="PAUSED">Chủ xe tạm ẩn</option>
+            <option value="REJECTED">Đã từ chối</option>
+            <option value="DRAFT">Bản nháp</option>
           </select>
         </div>
 
@@ -300,14 +334,39 @@ export default function FleetManagementView({ vehicles, onRefresh, onBookVehicle
                         <div className="text-[11px] text-slate-500">/ ngày</div>
                       </td>
                       <td className="px-4 py-3">
-                        <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold ${meta.badge}`}>
-                          <span className={`h-1.5 w-1.5 rounded-full ${meta.dot}`} />
-                          {meta.label}
-                        </span>
+                        <div className="flex flex-col items-start gap-1">
+                          <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${meta.badge}`}>
+                            <span className={`h-1.5 w-1.5 rounded-full ${meta.dot}`} />
+                            {meta.label}
+                          </span>
+                          <span
+                            className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                              LISTING_STATUS_META[v.listing_status || "APPROVED"]?.cls || ""
+                            }`}
+                          >
+                            {LISTING_STATUS_META[v.listing_status || "APPROVED"]?.label || v.listing_status}
+                          </span>
+                        </div>
                       </td>
                       <td className="px-4 py-3 text-right">
-                        <div className="inline-flex items-center gap-1.5">
-                          {v.status === "AVAILABLE" && (
+                        <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                          {v.listing_status === "PENDING_REVIEW" && (
+                            <>
+                              <button
+                                onClick={() => handleReviewListing(v, true)}
+                                className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
+                              >
+                                Duyệt xe
+                              </button>
+                              <button
+                                onClick={() => handleReviewListing(v, false)}
+                                className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-100"
+                              >
+                                Từ chối
+                              </button>
+                            </>
+                          )}
+                          {v.status === "AVAILABLE" && (v.listing_status || "APPROVED") === "APPROVED" && (
                             <>
                               <button
                                 onClick={() => onBookVehicle(v)}

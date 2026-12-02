@@ -15,13 +15,20 @@ from app.dal.vehicle_dal import VehicleDAL
 from app.routers.contracts import approve_booking_request, return_vehicle_and_checkout
 from app.models.entities import (
     ContractStateLog,
+    Customer,
     DriverProfile,
     PromoCode,
     RentalContract,
     Vehicle,
     VehicleWaitlist,
 )
-from app.models.enums import ContractStatus, PricingMode, RentalType, VehicleStatus
+from app.models.enums import (
+    ContractStatus,
+    LicenseVerificationStatus,
+    PricingMode,
+    RentalType,
+    VehicleStatus,
+)
 from app.schemas.schemas import (
     BookingApprovalRequest,
     BookingRejectionRequest,
@@ -60,6 +67,28 @@ def sqlite_file_factory(tmp_path):
         with transaction_scope(seed_db):
             PolicyDAL(seed_db).ensure_default_policies()
             PromoDAL(seed_db).ensure_sample_promos()
+            # Tạo sẵn hồ sơ khách hàng đã xác thực GPLX hạng B cho các kịch bản thuê tự lái Giai đoạn 1
+            for phone in (
+                "0901111111",
+                "0902222222",
+                "0909409409",
+                "0903333333",
+                "0988000001",
+                "0988000002",
+                "0906666666",
+                "0907778889",
+                "0908889990",
+            ):
+                seed_db.add(
+                    Customer(
+                        full_name=f"Khách Đã Xác Thực {phone[-4:]}",
+                        phone=phone,
+                        id_card=f"079{phone[-9:]}",
+                        driver_license=f"790{phone[-9:]}",
+                        license_class="B",
+                        license_status=LicenseVerificationStatus.VERIFIED,
+                    )
+                )
     yield SessionFactory, engine
     engine.dispose()
 

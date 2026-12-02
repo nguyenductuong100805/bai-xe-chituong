@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Car, ShieldCheck, Upload, User, Users } from "lucide-react";
 import { api } from "../api/client";
+import { LICENSE_CLASS_OPTIONS_2024 } from "../utils/format";
 import ChatWidget from "./ChatWidget";
 
 const PUBLIC_ROLES = [
@@ -38,7 +39,7 @@ export default function AuthPage({ isAdminRoute = false, onLoginSuccess }) {
     email: "",
     id_card: "",
     address: "",
-    license_class: "B2",
+    license_class: "B",
     license_image_url: "",
   });
 
@@ -340,11 +341,11 @@ export default function AuthPage({ isAdminRoute = false, onLoginSuccess }) {
                   value={driverReg.license_class}
                   onChange={(e) => setDriverReg({ ...driverReg, license_class: e.target.value })}
                 >
-                  <option value="B1">Bằng lái hạng B1</option>
-                  <option value="B2">Bằng lái hạng B2</option>
-                  <option value="C">Bằng lái hạng C</option>
-                  <option value="D">Bằng lái hạng D</option>
-                  <option value="E">Bằng lái hạng E</option>
+                  {LICENSE_CLASS_OPTIONS_2024.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
                 </select>
                 <input
                   placeholder="Địa chỉ liên hệ"

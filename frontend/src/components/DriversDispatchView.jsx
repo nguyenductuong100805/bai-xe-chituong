@@ -1,16 +1,40 @@
 import { useEffect, useState } from "react";
 import { CheckCircle2, Clock, Navigation, ShieldCheck, Star, Users } from "lucide-react";
 import { api } from "../api/client";
-import { formatDate, formatVND } from "../utils/format";
+import { LICENSE_STATUS_META, formatDate, formatVND } from "../utils/format";
 
 export default function DriversDispatchView({ vehicles, contracts, onCheckoutContract }) {
   const [drivers, setDrivers] = useState([]);
   const [customers, setCustomers] = useState([]);
 
-  useEffect(() => {
+  const loadDirectory = () => {
     api.getDrivers().then(setDrivers).catch(() => {});
     api.getCustomers().then(setCustomers).catch(() => {});
+  };
+
+  useEffect(() => {
+    loadDirectory();
   }, []);
+
+  const handleReviewCustomerLicense = async (c, approve) => {
+    let rejectReason = null;
+    if (!approve) {
+      rejectReason = window.prompt(
+        `Nhập lý do từ chối GPLX của khách ${c.full_name} (tối thiểu 3 ký tự):`
+      );
+      if (!rejectReason || rejectReason.trim().length < 3) return;
+    }
+    try {
+      await api.reviewCustomerLicense(c.id, {
+        approve,
+        license_class: c.license_class || "B",
+        reject_reason: rejectReason,
+      });
+      loadDirectory();
+    } catch (err) {
+      window.alert(err.message);
+    }
+  };
 
   const driverVehicles = vehicles.filter((v) => v.rental_type === "WITH_DRIVER");
   const activeDriverContracts = contracts.filter(
@@ -214,48 +238,114 @@ export default function DriversDispatchView({ vehicles, contracts, onCheckoutCon
         </div>
       </div>
 
-      {/* Danh bạ khách hàng thật từ CSDL */}
+      {/* Danh bạ khách hàng & Kiểm duyệt GPLX thật từ CSDL */}
       <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-xs">
-        <div className="border-b border-slate-100 px-5 py-4">
-          <h3 className="text-base font-bold text-[#131b2e]">
-            Danh bạ Khách hàng ({customers.length})
-          </h3>
+        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+          <div>
+            <h3 className="text-base font-bold text-[#131b2e]">
+              Danh bạ Khách hàng & Duyệt xác thực GPLX ({customers.length})
+            </h3>
+            <p className="text-xs text-slate-500">
+              Admin kiểm tra ảnh GPLX và hạng bằng theo Luật TTATGTĐB 2024 trước khi mở quyền đặt xe Tự lái cho khách.
+            </p>
+          </div>
+          <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-800">
+            Chờ duyệt GPLX: {customers.filter((c) => c.license_status === "PENDING").length}
+          </span>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-[13px]">
             <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-500">
               <tr>
                 <th className="px-4 py-3">Họ tên</th>
-                <th className="px-4 py-3">Ngày sinh / SĐT / Email</th>
-                <th className="px-4 py-3">CCCD / GPLX</th>
-                <th className="px-4 py-3">Địa chỉ & Liên hệ khẩn cấp</th>
+                <th className="px-4 py-3">Liên hệ</th>
+                <th className="px-4 py-3">Hồ sơ GPLX (Luật 2024)</th>
+                <th className="px-4 py-3">Ảnh GPLX</th>
+                <th className="px-4 py-3">Trạng thái GPLX</th>
+                <th className="px-4 py-3 text-right">Duyệt GPLX</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {customers.length === 0 ? (
                 <tr>
-                  <td colSpan={4} className="px-4 py-6 text-center text-xs text-slate-400">
+                  <td colSpan={6} className="px-4 py-6 text-center text-xs text-slate-400">
                     Chưa có khách hàng nào trên hệ thống.
                   </td>
                 </tr>
               ) : (
-                customers.map((c) => (
-                  <tr key={c.id} className="hover:bg-slate-50">
-                    <td className="px-4 py-3 font-semibold text-slate-900">{c.full_name}</td>
-                    <td className="px-4 py-3 text-xs text-slate-600">
-                      <div>SĐT: <strong>{c.phone}</strong></div>
-                      <div>NS: {c.date_of_birth || "—"} &bull; {c.email || "—"}</div>
-                    </td>
-                    <td className="px-4 py-3 text-xs text-slate-600">
-                      <div>CCCD: {c.id_card}</div>
-                      <div>GPLX: {c.driver_license || "—"}</div>
-                    </td>
-                    <td className="px-4 py-3 text-xs text-slate-600">
-                      <div>{c.address || "—"}</div>
-                      <div className="text-slate-400">Khẩn cấp: {c.emergency_contact || "—"}</div>
-                    </td>
-                  </tr>
-                ))
+                customers.map((c) => {
+                  const lMeta =
+                    LICENSE_STATUS_META[c.license_status || "UNSUBMITTED"] ||
+                    LICENSE_STATUS_META.UNSUBMITTED;
+                  return (
+                    <tr key={c.id} className="hover:bg-slate-50">
+                      <td className="px-4 py-3">
+                        <div className="font-semibold text-slate-900">{c.full_name}</div>
+                        <div className="text-[11px] text-amber-600">{c.rating_as_renter || 5.0} ★</div>
+                      </td>
+                      <td className="px-4 py-3 text-xs text-slate-600">
+                        <div>SĐT: <strong>{c.phone}</strong></div>
+                        <div>CCCD: {c.id_card}</div>
+                      </td>
+                      <td className="px-4 py-3 text-xs text-slate-700">
+                        <div>Số GPLX: <strong>{c.driver_license || "—"}</strong></div>
+                        <div>Hạng: <strong>{c.license_class || "—"}</strong></div>
+                        {c.license_reject_reason && (
+                          <div className="text-[11px] text-rose-600">Lý do từ chối: {c.license_reject_reason}</div>
+                        )}
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex gap-1.5">
+                          {c.license_front_url ? (
+                            <a href={c.license_front_url} target="_blank" rel="noreferrer">
+                              <img
+                                src={c.license_front_url}
+                                alt="Mặt trước GPLX"
+                                className="h-11 w-16 rounded border object-cover"
+                              />
+                            </a>
+                          ) : (
+                            <span className="text-xs text-slate-400">Chưa gửi ảnh</span>
+                          )}
+                          {c.license_back_url && (
+                            <a href={c.license_back_url} target="_blank" rel="noreferrer">
+                              <img
+                                src={c.license_back_url}
+                                alt="Mặt sau GPLX"
+                                className="h-11 w-16 rounded border object-cover"
+                              />
+                            </a>
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3">
+                        <span className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${lMeta.cls}`}>
+                          {lMeta.label}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <div className="inline-flex gap-1.5">
+                          {c.license_status !== "VERIFIED" && (
+                            <button
+                              onClick={() => handleReviewCustomerLicense(c, true)}
+                              className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
+                            >
+                              Xác thực
+                            </button>
+                          )}
+                          {c.license_status !== "REJECTED" && (
+                            <button
+                              onClick={() => handleReviewCustomerLicense(c, false)}
+                              className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-100"
+                            >
+                              Từ chối
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>

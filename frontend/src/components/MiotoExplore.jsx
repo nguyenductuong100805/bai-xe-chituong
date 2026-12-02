@@ -7,6 +7,7 @@ import {
   Star,
   Truck,
   Users,
+  Zap,
 } from "lucide-react";
 import { RENTAL_TYPE_LABEL, STATUS_META, formatVND } from "../utils/format";
 
@@ -19,12 +20,14 @@ export default function MiotoExplore({ vehicles, onViewDetail, onBook }) {
     fuel_type: "",
     no_collateral: false,
     delivery_available: false,
+    instant_book: false,
     keyword: "",
     sort_by: "rating_desc",
   });
 
   const filtered = useMemo(() => {
     const list = vehicles.filter((v) => {
+      if (v.listing_status && v.listing_status !== "APPROVED") return false;
       if (filters.rental_type && v.rental_type !== filters.rental_type) return false;
       if (filters.city && v.location_city !== filters.city) return false;
       if (filters.seats && v.seats !== Number(filters.seats)) return false;
@@ -32,6 +35,7 @@ export default function MiotoExplore({ vehicles, onViewDetail, onBook }) {
       if (filters.fuel_type && v.fuel_type !== filters.fuel_type) return false;
       if (filters.no_collateral && !v.no_collateral) return false;
       if (filters.delivery_available && !v.delivery_available) return false;
+      if (filters.instant_book && v.instant_book === false) return false;
       if (filters.keyword) {
         const kw = filters.keyword.toLowerCase();
         const hay = `${v.brand} ${v.model} ${v.license_plate} ${v.location_district}`.toLowerCase();
@@ -44,7 +48,7 @@ export default function MiotoExplore({ vehicles, onViewDetail, onBook }) {
       if (filters.sort_by === "price_asc") return a.daily_rate - b.daily_rate;
       if (filters.sort_by === "price_desc") return b.daily_rate - a.daily_rate;
       if (filters.sort_by === "trips_desc") return b.trips_count - a.trips_count;
-      return b.rating - a.rating;
+      return b.rating - a.rating || b.trips_count - a.trips_count;
     });
   }, [vehicles, filters]);
 
@@ -169,6 +173,17 @@ export default function MiotoExplore({ vehicles, onViewDetail, onBook }) {
           }`}
         >
           <Truck className="h-3.5 w-3.5" /> Giao xe tận nơi
+        </button>
+
+        <button
+          onClick={() => setFilters({ ...filters, instant_book: !filters.instant_book })}
+          className={`flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+            filters.instant_book
+              ? "border-emerald-500 bg-emerald-50 text-emerald-700"
+              : "border-slate-200 text-slate-600 hover:bg-slate-50"
+          }`}
+        >
+          <Zap className="h-3.5 w-3.5" /> Đặt xe nhanh
         </button>
 
         <span className="ml-auto text-xs font-medium text-slate-500">

@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Dict, List, Optional
 
 from sqlalchemy import and_, func, or_, select
@@ -9,11 +9,15 @@ from app.models.entities import (
     ContractMessage,
     ContractStateLog,
     Customer,
+    DriverProfile,
     RentalContract,
+    Review,
+    TripExtension,
+    Vehicle,
     VehicleWaitlist,
 )
-from app.models.enums import ContractStatus
-from app.state_machine.booking_sm import SLOT_HOLDING_STATUSES, TERMINAL_STATUSES
+from app.models.enums import ContractStatus, ExtensionStatus
+from app.state_machine.booking_sm import SLOT_HOLDING_STATUSES
 
 
 class CustomerDAL(BaseDAL[Customer]):
@@ -27,7 +31,7 @@ class CustomerDAL(BaseDAL[Customer]):
 
 class ContractDAL(BaseDAL[RentalContract]):
     """
-    Data Access Layer cho RentalContract, ContractStateLog, ContractMessage và VehicleWaitlist.
+    Data Access Layer cho RentalContract, TripExtension, ContractStateLog, ContractMessage và VehicleWaitlist.
     """
 
     def __init__(self, db: Session):
@@ -40,6 +44,8 @@ class ContractDAL(BaseDAL[RentalContract]):
                 joinedload(RentalContract.vehicle),
                 joinedload(RentalContract.customer),
                 selectinload(RentalContract.state_logs),
+                selectinload(RentalContract.extensions),
+                selectinload(RentalContract.reviews),
             )
             .where(RentalContract.id == contract_id)
         )
@@ -56,6 +62,8 @@ class ContractDAL(BaseDAL[RentalContract]):
                 joinedload(RentalContract.vehicle),
                 joinedload(RentalContract.customer),
                 selectinload(RentalContract.state_logs),
+                selectinload(RentalContract.extensions),
+                selectinload(RentalContract.reviews),
             )
         )
         conditions = []
@@ -91,10 +99,6 @@ class ContractDAL(BaseDAL[RentalContract]):
         end_dt: datetime,
         exclude_contract_id: Optional[int] = None,
     ) -> bool:
-        """
-        Kiểm tra chồng lấn với các đơn đang giữ lịch cứng:
-        `AWAITING_DEPOSIT`, `DEPOSIT_SUBMITTED`, `CONFIRMED` (`PENDING_HANDOVER`), `NEGOTIATING_CANCEL`, `ACTIVE`.
-        """
         stmt = select(func.count(RentalContract.id)).where(
             RentalContract.vehicle_id == vehicle_id,
             RentalContract.status.in_(list(SLOT_HOLDING_STATUSES)),
@@ -112,7 +116,6 @@ class ContractDAL(BaseDAL[RentalContract]):
         end_dt: datetime,
         exclude_contract_id: Optional[int] = None,
     ) -> List[RentalContract]:
-        """Lấy các đơn REQUESTED khác trùng khung giờ để tự động từ chối khi 1 đơn được duyệt."""
         stmt = select(RentalContract).where(
             RentalContract.vehicle_id == vehicle_id,
             RentalContract.status == ContractStatus.REQUESTED,
@@ -123,7 +126,6 @@ class ContractDAL(BaseDAL[RentalContract]):
         return list(self.db.execute(stmt).scalars().all())
 
     def list_overdue_contracts(self, now: datetime) -> List[RentalContract]:
-        """Tìm các đơn quá hạn duyệt (REQUESTED) hoặc quá hạn cọc (AWAITING_DEPOSIT)."""
         stmt = select(RentalContract).where(
             or_(
                 and_(
@@ -139,6 +141,43 @@ class ContractDAL(BaseDAL[RentalContract]):
             )
         )
         return list(self.db.execute(stmt).scalars().all())
+
+    def list_upcoming_reminder_candidates(
+        self, now: datetime, horizon: timedelta
+    ) -> tuple[List[RentalContract], List[RentalContract]]:
+        """Tìm các đơn CONFIRMED sắp tới giờ nhận xe và các đơn ACTIVE sắp tới giờ trả xe."""
+        window_end = now + horizon
+        upcoming_pickups = list(
+            self.db.execute(
+                select(RentalContract)
+                .options(joinedload(RentalContract.vehicle), joinedload(RentalContract.customer))
+                .where(
+                    RentalContract.status.in_(
+                        [ContractStatus.CONFIRMED, ContractStatus.PENDING_HANDOVER]
+                    ),
+                    RentalContract.start_datetime.is_not(None),
+                    RentalContract.start_datetime > now,
+                    RentalContract.start_datetime <= window_end,
+                )
+            )
+            .scalars()
+            .all()
+        )
+        upcoming_returns = list(
+            self.db.execute(
+                select(RentalContract)
+                .options(joinedload(RentalContract.vehicle), joinedload(RentalContract.customer))
+                .where(
+                    RentalContract.status == ContractStatus.ACTIVE,
+                    RentalContract.expected_end_datetime.is_not(None),
+                    RentalContract.expected_end_datetime > now,
+                    RentalContract.expected_end_datetime <= window_end,
+                )
+            )
+            .scalars()
+            .all()
+        )
+        return upcoming_pickups, upcoming_returns
 
     def get_live_schedule_for_vehicle(self, vehicle_id: int) -> List[RentalContract]:
         stmt = (
@@ -183,6 +222,190 @@ class ContractDAL(BaseDAL[RentalContract]):
             "total_extra_fees": float(total_extra),
         }
 
+    # --- Gia hạn chuyến (TripExtension) ---
+    def add_extension(self, ext: TripExtension) -> TripExtension:
+        self.db.add(ext)
+        self.db.flush()
+        self.db.refresh(ext)
+        return ext
+
+    def get_extension_by_id(self, extension_id: int) -> Optional[TripExtension]:
+        stmt = select(TripExtension).where(TripExtension.id == extension_id)
+        return self.db.execute(stmt).scalar_one_or_none()
+
+    def get_pending_extension_for_contract(self, contract_id: int) -> Optional[TripExtension]:
+        stmt = select(TripExtension).where(
+            TripExtension.contract_id == contract_id,
+            TripExtension.status == ExtensionStatus.PENDING,
+        )
+        return self.db.execute(stmt).scalar_one_or_none()
+
+    def list_extensions(self, contract_id: int) -> List[TripExtension]:
+        stmt = (
+            select(TripExtension)
+            .where(TripExtension.contract_id == contract_id)
+            .order_by(TripExtension.created_at.desc())
+        )
+        return list(self.db.execute(stmt).scalars().all())
+
+    def update_extension(self, ext: TripExtension) -> TripExtension:
+        self.db.add(ext)
+        self.db.flush()
+        self.db.refresh(ext)
+        return ext
+
+    # --- Chỉ số uy tín chủ xe (Owner Reputation Metrics - Giai đoạn 2.7) ---
+    def compute_owner_metrics(self, driver_id: int) -> dict:
+        vehicle_ids = list(
+            self.db.execute(select(Vehicle.id).where(Vehicle.driver_id == driver_id)).scalars().all()
+        )
+        driver = self.db.execute(
+            select(DriverProfile).where(DriverProfile.id == driver_id)
+        ).scalar_one_or_none()
+        penalty_pts = int(driver.penalty_points or 0) if driver else 0
+
+        if not vehicle_ids:
+            return {
+                "driver_id": driver_id,
+                "avg_rating": 5.0,
+                "total_reviews": 0,
+                "completed_trips": 0,
+                "response_rate": 100.0,
+                "avg_response_minutes": 5.0,
+                "acceptance_rate": 100.0,
+                "cancellation_rate": 0.0,
+                "penalty_points": penalty_pts,
+            }
+
+        # 1. Điểm đánh giá TB & tổng lượt đánh giá của khách hàng dành cho các xe của chủ xe
+        avg_r, count_r = self.db.execute(
+            select(func.avg(Review.rating), func.count(Review.id)).where(
+                Review.vehicle_id.in_(vehicle_ids),
+                Review.reviewer_role == "CUSTOMER",
+            )
+        ).one()
+        avg_rating = round(float(avg_r), 2) if avg_r is not None else 5.0
+        total_reviews = int(count_r or 0)
+
+        # 2. Lấy toàn bộ hợp đồng kèm state_logs của các xe thuộc chủ xe
+        contracts = list(
+            self.db.execute(
+                select(RentalContract)
+                .options(selectinload(RentalContract.state_logs))
+                .where(RentalContract.vehicle_id.in_(vehicle_ids))
+            )
+            .scalars()
+            .all()
+        )
+
+        completed_trips = sum(1 for c in contracts if c.status == ContractStatus.COMPLETED)
+        if not contracts:
+            return {
+                "driver_id": driver_id,
+                "avg_rating": avg_rating,
+                "total_reviews": total_reviews,
+                "completed_trips": completed_trips,
+                "response_rate": 100.0,
+                "avg_response_minutes": 5.0,
+                "acceptance_rate": 100.0,
+                "cancellation_rate": 0.0,
+                "penalty_points": penalty_pts,
+            }
+
+        responded_count = 0
+        actionable_count = 0
+        accepted_count = 0
+        decided_count = 0
+        response_minutes_list: List[float] = []
+        owner_cancelled_count = 0
+        confirmed_or_beyond_count = 0
+
+        owner_response_triggers = {
+            "APPROVE_REQUEST",
+            "REJECT_REQUEST",
+            "CONFIRM_DEPOSIT",
+            "REJECT_DEPOSIT",
+            "ACCEPT_NEGOTIATION",
+            "REJECT_NEGOTIATION",
+        }
+        accept_triggers = {"APPROVE_REQUEST", "CONFIRM_DEPOSIT"}
+        reject_triggers = {"REJECT_REQUEST", "REJECT_DEPOSIT"}
+
+        for c in contracts:
+            logs_asc = sorted(c.state_logs, key=lambda x: (x.created_at, x.id))
+            triggers = {lg.trigger for lg in logs_asc}
+
+            # Đo tỷ lệ phản hồi & thời gian phản hồi TB
+            has_owner_resp = bool(triggers & owner_response_triggers)
+            expired_waiting_owner = "EXPIRE_REQUEST" in triggers
+            if has_owner_resp or expired_waiting_owner:
+                actionable_count += 1
+                if has_owner_resp:
+                    responded_count += 1
+
+            # Thời gian từ lúc khách tạo/nộp cọc tới phản hồi đầu tiên của chủ xe
+            start_anchor: Optional[datetime] = None
+            for lg in logs_asc:
+                if lg.trigger in ("CREATE_BOOKING", "SUBMIT_DEPOSIT"):
+                    start_anchor = lg.created_at
+                elif lg.trigger in owner_response_triggers and start_anchor is not None:
+                    diff_min = max(0.5, (lg.created_at - start_anchor).total_seconds() / 60.0)
+                    response_minutes_list.append(diff_min)
+                    break
+
+            # Đo tỷ lệ đồng ý
+            if triggers & (accept_triggers | reject_triggers):
+                decided_count += 1
+                if triggers & accept_triggers and not (triggers & reject_triggers):
+                    accepted_count += 1
+
+            # Đo tỷ lệ hủy bởi chủ xe
+            reached_confirmed = any(
+                lg.to_status in (ContractStatus.CONFIRMED, ContractStatus.ACTIVE, ContractStatus.COMPLETED)
+                for lg in logs_asc
+            ) or c.deposit_confirmed
+            if reached_confirmed:
+                confirmed_or_beyond_count += 1
+                if c.status == ContractStatus.CANCELLED and (c.cancelled_by or "").upper() in (
+                    "DRIVER",
+                    "OWNER",
+                ):
+                    owner_cancelled_count += 1
+
+        response_rate = (
+            round((responded_count / actionable_count) * 100.0, 1)
+            if actionable_count > 0
+            else 100.0
+        )
+        avg_response_minutes = (
+            round(sum(response_minutes_list) / len(response_minutes_list), 1)
+            if response_minutes_list
+            else 5.0
+        )
+        acceptance_rate = (
+            round((accepted_count / decided_count) * 100.0, 1)
+            if decided_count > 0
+            else 100.0
+        )
+        cancellation_rate = (
+            round((owner_cancelled_count / confirmed_or_beyond_count) * 100.0, 1)
+            if confirmed_or_beyond_count > 0
+            else 0.0
+        )
+
+        return {
+            "driver_id": driver_id,
+            "avg_rating": avg_rating,
+            "total_reviews": total_reviews,
+            "completed_trips": completed_trips,
+            "response_rate": response_rate,
+            "avg_response_minutes": avg_response_minutes,
+            "acceptance_rate": acceptance_rate,
+            "cancellation_rate": cancellation_rate,
+            "penalty_points": penalty_pts,
+        }
+
+    # --- Logs, Messages & Waitlist ---
     def add_state_log(self, log: ContractStateLog) -> ContractStateLog:
         self.db.add(log)
         self.db.flush()
@@ -237,10 +460,6 @@ class ContractDAL(BaseDAL[RentalContract]):
         freed_start: Optional[datetime] = None,
         freed_end: Optional[datetime] = None,
     ) -> Optional[VehicleWaitlist]:
-        """
-        Khi một đơn giữ lịch kết thúc và giải phóng khung giờ, thông báo cho người đầu tiên
-        đang chờ trong Hàng chờ (ưu tiên người có khung giờ mong muốn giao thoa, nếu không thì FIFO).
-        """
         stmt = (
             select(VehicleWaitlist)
             .where(

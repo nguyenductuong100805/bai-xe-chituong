@@ -44,6 +44,58 @@ export const STATUS_META = {
   },
 };
 
+export const LISTING_STATUS_META = {
+  DRAFT: {
+    label: "Bản nháp",
+    cls: "bg-slate-100 text-slate-700 border-slate-300",
+  },
+  PENDING_REVIEW: {
+    label: "Chờ Admin duyệt",
+    cls: "bg-amber-100 text-amber-800 border-amber-300",
+  },
+  APPROVED: {
+    label: "Đang hiển thị trên sàn",
+    cls: "bg-emerald-100 text-emerald-800 border-emerald-200",
+  },
+  REJECTED: {
+    label: "Từ chối duyệt",
+    cls: "bg-rose-100 text-rose-800 border-rose-200",
+  },
+  PAUSED: {
+    label: "Đang tạm ẩn",
+    cls: "bg-slate-200 text-slate-700 border-slate-300",
+  },
+};
+
+export const LICENSE_STATUS_META = {
+  UNSUBMITTED: {
+    label: "Chưa gửi xác thực",
+    cls: "bg-slate-100 text-slate-700 border-slate-300",
+  },
+  PENDING: {
+    label: "Chờ Admin duyệt",
+    cls: "bg-amber-100 text-amber-800 border-amber-300",
+  },
+  VERIFIED: {
+    label: "Đã xác thực GPLX ✓",
+    cls: "bg-emerald-100 text-emerald-800 border-emerald-200",
+  },
+  REJECTED: {
+    label: "Bị từ chối",
+    cls: "bg-rose-100 text-rose-800 border-rose-200",
+  },
+};
+
+export const LICENSE_CLASS_OPTIONS_2024 = [
+  { value: "B_AUTO", label: "Hạng B — Chỉ số tự động (đến 08 chỗ không kể ghế lái)" },
+  { value: "B", label: "Hạng B — Số sàn & tự động (đến 08 chỗ không kể ghế lái)" },
+  { value: "C1", label: "Hạng C1 — Tải 3.5–7.5 tấn & xe hạng B" },
+  { value: "C", label: "Hạng C — Tải trên 7.5 tấn & xe hạng B, C1" },
+  { value: "D1", label: "Hạng D1 — Chở người trên 08 đến 16 chỗ" },
+  { value: "D2", label: "Hạng D2 — Chở người trên 16 đến 29 chỗ" },
+  { value: "D", label: "Hạng D — Chở người trên 29 chỗ" },
+];
+
 export const CONTRACT_STATUS_META = {
   REQUESTED: {
     label: "Chờ chủ xe duyệt",

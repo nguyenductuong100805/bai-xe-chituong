@@ -14,17 +14,21 @@ from app.dal.auth_dal import AuthDAL
 from app.dal.contract_dal import ContractDAL
 from app.dal.vehicle_dal import VehicleDAL
 from app.models.entities import VehicleWaitlist
-from app.models.enums import RentalType, VehicleStatus
+from app.models.enums import ListingStatus, RentalType, VehicleStatus
 from app.schemas.schemas import (
+    CarCalendarBulkUpsert,
     CarCalendarEntryOut,
     CarCalendarEntryUpsert,
     DriverProfileOut,
     FinishMaintenanceRequest,
     MaintenanceRequest,
+    OwnerMetricsOut,
     ReviewCreate,
     ReviewOut,
     VehicleCreate,
     VehicleDetailOut,
+    VehicleListingReviewRequest,
+    VehicleListingSettingsUpdate,
     VehicleOut,
     VehicleScheduleSlotOut,
     WaitlistCreate,
@@ -70,6 +74,9 @@ def upload_vehicle_media(payload: MediaUploadRequest):
 def list_vehicles(
     rental_type: Optional[RentalType] = Query(default=None),
     status: Optional[VehicleStatus] = Query(default=None),
+    listing_status: Optional[ListingStatus] = Query(default=None),
+    public_only: bool = Query(default=False),
+    driver_id: Optional[int] = Query(default=None),
     keyword: Optional[str] = Query(default=None),
     city: Optional[str] = Query(default=None),
     seats: Optional[int] = Query(default=None),
@@ -85,6 +92,9 @@ def list_vehicles(
     return VehicleService(db).list_vehicles(
         rental_type=rental_type,
         vehicle_status=status,
+        listing_status=listing_status,
+        public_only=public_only,
+        driver_id=driver_id,
         keyword=keyword,
         city=city,
         seats=seats,
@@ -111,12 +121,35 @@ def find_available_vehicles(
 
 @router.get("/{vehicle_id}", response_model=VehicleDetailOut)
 def get_vehicle_detail(vehicle_id: int, db: Session = Depends(get_db)):
-    return VehicleService(db).get_vehicle_detail(vehicle_id)
+    vehicle = VehicleService(db).get_vehicle_detail(vehicle_id)
+    out = VehicleDetailOut.model_validate(vehicle)
+    if vehicle.driver_id:
+        metrics = ContractDAL(db).compute_owner_metrics(vehicle.driver_id)
+        out.owner_metrics = OwnerMetricsOut(**metrics)
+    return out
 
 
 @router.post("", response_model=VehicleOut, status_code=201)
 def create_vehicle(payload: VehicleCreate, db: Session = Depends(get_db)):
     return VehicleService(db).create_vehicle(payload)
+
+
+@router.post("/{vehicle_id}/review-listing", response_model=VehicleOut)
+def review_vehicle_listing(
+    vehicle_id: int,
+    payload: VehicleListingReviewRequest,
+    db: Session = Depends(get_db),
+):
+    return VehicleService(db).review_vehicle_listing(vehicle_id, payload)
+
+
+@router.patch("/{vehicle_id}/listing-settings", response_model=VehicleOut)
+def update_vehicle_listing_settings(
+    vehicle_id: int,
+    payload: VehicleListingSettingsUpdate,
+    db: Session = Depends(get_db),
+):
+    return VehicleService(db).update_listing_settings(vehicle_id, payload)
 
 
 @router.post("/{vehicle_id}/reviews", response_model=ReviewOut, status_code=201)
@@ -184,6 +217,30 @@ def upsert_vehicle_calendar_entry(
         )
 
 
+@router.put("/{vehicle_id}/calendar/bulk", response_model=List[CarCalendarEntryOut])
+def upsert_vehicle_calendar_range(
+    vehicle_id: int,
+    payload: CarCalendarBulkUpsert,
+    db: Session = Depends(get_db),
+):
+    if payload.end_date < payload.start_date:
+        raise HTTPException(status_code=400, detail="Ngày kết thúc phải lớn hơn hoặc bằng ngày bắt đầu.")
+    if (payload.end_date - payload.start_date).days > 90:
+        raise HTTPException(status_code=400, detail="Chỉ cho phép thiết lập lịch tối đa 90 ngày mỗi lần.")
+    dal = VehicleDAL(db)
+    if not dal.get_by_id(vehicle_id):
+        raise HTTPException(status_code=404, detail="Không tìm thấy xe.")
+    with transaction_scope(db):
+        return dal.upsert_calendar_range(
+            vehicle_id=vehicle_id,
+            start_date=payload.start_date,
+            end_date=payload.end_date,
+            is_blocked=payload.is_blocked,
+            custom_daily_rate=payload.custom_daily_rate,
+            note=payload.note,
+        )
+
+
 @router.get("/{vehicle_id}/schedule", response_model=List[VehicleScheduleSlotOut])
 def get_vehicle_schedule(vehicle_id: int, db: Session = Depends(get_db)):
     RentalService(db).expire_overdue_contracts()
@@ -224,6 +281,7 @@ def join_vehicle_waitlist(
     with transaction_scope(db):
         item = VehicleWaitlist(
             vehicle_id=vehicle_id,
+            customer_id=payload.customer_id,
             customer_name=payload.customer_name,
             customer_phone=payload.customer_phone,
             desired_start_datetime=payload.desired_start_datetime,

@@ -5,7 +5,15 @@ from typing import Dict, List, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.models.enums import ContractStatus, PricingMode, RentalType, VehicleStatus
+from app.models.enums import (
+    ContractStatus,
+    ExtensionStatus,
+    LicenseVerificationStatus,
+    ListingStatus,
+    PricingMode,
+    RentalType,
+    VehicleStatus,
+)
 
 VN_PLATE_REGEX = re.compile(r"^[0-9]{2}[A-Z]{1,2}-[0-9]{3,5}(\.[0-9]{2})?$")
 
@@ -33,8 +41,42 @@ class PolicyConfigUpdate(BaseModel):
     description: Optional[str] = None
 
 
+class LicenseClassRuleOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    code: str
+    min_seats: int
+    max_seats: int
+    min_license_class: str
+    min_rank_order: int
+    allow_auto_restricted_for_automatic_car: bool
+    description: str
+
+
+class CustomerLicenseSubmitRequest(BaseModel):
+    driver_license: str = Field(..., min_length=5, max_length=30)
+    license_class: str = Field(..., min_length=1, max_length=20)
+    license_front_url: str = Field(..., min_length=4)
+    license_back_url: Optional[str] = None
+
+
+class AdminLicenseReviewRequest(BaseModel):
+    approve: bool
+    license_class: Optional[str] = None
+    reject_reason: Optional[str] = None
+
+
 class CarCalendarEntryUpsert(BaseModel):
     calendar_date: date
+    is_blocked: bool = False
+    custom_daily_rate: Optional[float] = Field(default=None, ge=0)
+    note: Optional[str] = None
+
+
+class CarCalendarBulkUpsert(BaseModel):
+    start_date: date
+    end_date: date
     is_blocked: bool = False
     custom_daily_rate: Optional[float] = Field(default=None, ge=0)
     note: Optional[str] = None
@@ -79,6 +121,8 @@ class VehicleCreate(BaseModel):
     driver_id: Optional[int] = None
     owner_name: Optional[str] = None
     vehicle_address: Optional[str] = None
+    save_as_draft: bool = False
+    created_by_role: Optional[str] = None  # ADMIN | DRIVER
 
     @field_validator("license_plate")
     @classmethod
@@ -95,6 +139,28 @@ class VehicleCreate(BaseModel):
     late_hour_fee: float = Field(default=100000.0, ge=0)
     current_odometer: int = Field(default=0, ge=0)
     notes: Optional[str] = None
+
+
+class VehicleListingReviewRequest(BaseModel):
+    approve: bool
+    reject_reason: Optional[str] = None
+
+
+class VehicleListingSettingsUpdate(BaseModel):
+    instant_book: Optional[bool] = None
+    action: Optional[str] = None  # PAUSE | RESUME | SUBMIT_REVIEW
+
+
+class OwnerMetricsOut(BaseModel):
+    driver_id: int
+    avg_rating: float
+    total_reviews: int
+    completed_trips: int
+    response_rate: float
+    avg_response_minutes: float
+    acceptance_rate: float
+    cancellation_rate: float
+    penalty_points: int = 0
 
 
 class VehicleStateLogOut(BaseModel):
@@ -125,6 +191,9 @@ class ReviewOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
+    contract_id: Optional[int] = None
+    reviewer_role: str = "CUSTOMER"
+    target_customer_id: Optional[int] = None
     author_name: str
     rating: int
     comment: str
@@ -132,6 +201,13 @@ class ReviewOut(BaseModel):
 
 
 class ReviewCreate(BaseModel):
+    author_name: str = Field(..., min_length=2)
+    rating: int = Field(..., ge=1, le=5)
+    comment: str = Field(..., min_length=3)
+
+
+class ContractReviewCreateRequest(BaseModel):
+    reviewer_role: str = "CUSTOMER"  # CUSTOMER | OWNER
     author_name: str = Field(..., min_length=2)
     rating: int = Field(..., ge=1, le=5)
     comment: str = Field(..., min_length=3)
@@ -194,6 +270,8 @@ class VehicleOut(BaseModel):
     late_hour_fee: float
     current_odometer: int
     status: VehicleStatus
+    listing_status: ListingStatus = ListingStatus.APPROVED
+    listing_reject_reason: Optional[str] = None
     notes: Optional[str]
     created_at: datetime
 
@@ -202,6 +280,7 @@ class VehicleDetailOut(VehicleOut):
     state_logs: List[VehicleStateLogOut] = []
     reviews: List[ReviewOut] = []
     calendar_entries: List[CarCalendarEntryOut] = []
+    owner_metrics: Optional[OwnerMetricsOut] = None
 
 
 class MaintenanceRequest(BaseModel):
@@ -240,8 +319,15 @@ class CustomerOut(BaseModel):
     email: Optional[str] = None
     id_card: str
     driver_license: Optional[str]
+    license_class: Optional[str] = None
+    license_front_url: Optional[str] = None
+    license_back_url: Optional[str] = None
+    license_status: LicenseVerificationStatus = LicenseVerificationStatus.UNSUBMITTED
+    license_reject_reason: Optional[str] = None
+    license_verified_at: Optional[datetime] = None
     address: Optional[str]
     emergency_contact: Optional[str] = None
+    rating_as_renter: float = 5.0
 
 
 class DriverProfileOut(BaseModel):
@@ -278,6 +364,9 @@ class CustomerRegisterRequest(BaseModel):
     email: Optional[str] = None
     id_card: str = Field(..., min_length=6)
     driver_license: Optional[str] = None
+    license_class: Optional[str] = None
+    license_front_url: Optional[str] = None
+    license_back_url: Optional[str] = None
     address: Optional[str] = None
     emergency_contact: Optional[str] = None
 
@@ -291,7 +380,7 @@ class DriverRegisterRequest(BaseModel):
     email: Optional[str] = None
     id_card: str = Field(..., min_length=6)
     address: Optional[str] = None
-    license_class: str = "B2"
+    license_class: str = "B"
     license_image_url: Optional[str] = None
     bank_name: Optional[str] = None
     bank_account_number: Optional[str] = None
@@ -306,10 +395,12 @@ class ProfileUpdateRequest(BaseModel):
     email: Optional[str] = None
     id_card: str = Field(..., min_length=6)
     driver_license: Optional[str] = None
+    license_class: Optional[str] = None
+    license_front_url: Optional[str] = None
+    license_back_url: Optional[str] = None
+    license_image_url: Optional[str] = None
     address: Optional[str] = None
     emergency_contact: Optional[str] = None
-    license_class: Optional[str] = None
-    license_image_url: Optional[str] = None
     bank_name: Optional[str] = None
     bank_account_number: Optional[str] = None
     bank_account_name: Optional[str] = None
@@ -392,9 +483,9 @@ class ContractCreateRequest(BaseModel):
     delivery_distance_km: int = Field(default=0, ge=0)
     promo_code: Optional[str] = None
     collateral_type: str = "MONEY"
-    deposit_amount: float = Field(default=0.0, ge=0)  # Backend tự tính lại theo tỷ lệ cấu hình
+    deposit_amount: float = Field(default=0.0, ge=0)
     deposit_proof_image_url: Optional[str] = None
-    auto_handover: bool = False  # True nếu Admin giao xe trực tiếp ngay tại bãi
+    auto_handover: bool = False
 
     handover_odometer: Optional[int] = Field(default=None, ge=0)
     handover_fuel_percent: int = Field(default=100, ge=0, le=100)
@@ -402,13 +493,13 @@ class ContractCreateRequest(BaseModel):
 
 
 class BookingApprovalRequest(BaseModel):
-    actor_role: str = "DRIVER"  # DRIVER | ADMIN
+    actor_role: str = "DRIVER"
     actor_name: Optional[str] = None
     note: Optional[str] = None
 
 
 class BookingRejectionRequest(BaseModel):
-    actor_role: str = "DRIVER"  # DRIVER | ADMIN
+    actor_role: str = "DRIVER"
     actor_name: Optional[str] = None
     reason: str = Field(..., min_length=3)
 
@@ -420,18 +511,53 @@ class DepositSubmitRequest(BaseModel):
 
 
 class DepositConfirmRequest(BaseModel):
-    actor_role: str = "DRIVER"  # DRIVER | ADMIN
+    actor_role: str = "DRIVER"
     actor_name: Optional[str] = None
     note: Optional[str] = None
 
 
 class HandoverConfirmRequest(BaseModel):
-    actor_role: str  # CUSTOMER | DRIVER | ADMIN
+    actor_role: str
     actor_name: Optional[str] = None
     handover_odometer: Optional[int] = Field(default=None, ge=0)
     handover_fuel_percent: int = Field(default=100, ge=0, le=100)
     handover_notes: Optional[str] = None
     handover_photos: List[str] = Field(default_factory=list)
+
+
+class ExtensionPreviewRequest(BaseModel):
+    requested_end_date: date
+    requested_end_time: str = "20:00"
+
+
+class ExtensionCreateRequest(BaseModel):
+    requested_end_date: date
+    requested_end_time: str = "20:00"
+    note: Optional[str] = None
+
+
+class ExtensionResolveRequest(BaseModel):
+    approve: bool
+    actor_name: Optional[str] = None
+    note: Optional[str] = None
+
+
+class TripExtensionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    contract_id: int
+    previous_end_date: date
+    previous_end_datetime: datetime
+    requested_end_date: date
+    requested_end_datetime: datetime
+    extra_days: int
+    additional_amount: float
+    customer_note: Optional[str] = None
+    owner_note: Optional[str] = None
+    status: ExtensionStatus
+    created_at: datetime
+    resolved_at: Optional[datetime] = None
 
 
 class RefundPreviewOut(BaseModel):
@@ -449,7 +575,7 @@ class RefundPreviewOut(BaseModel):
 
 class CancelContractRequest(BaseModel):
     mode: str  # IMMEDIATE | NEGOTIATE
-    cancelled_by: str = "CUSTOMER"  # CUSTOMER | DRIVER | OWNER | ADMIN
+    cancelled_by: str = "CUSTOMER"
     reason: str = Field(..., min_length=3)
     sender_name: Optional[str] = None
     proposed_refund_amount: Optional[float] = Field(default=None, ge=0)
@@ -463,7 +589,7 @@ class ResolveNegotiationRequest(BaseModel):
 
 
 class ContractMessageCreate(BaseModel):
-    sender_role: str  # CUSTOMER | DRIVER | ADMIN
+    sender_role: str
     sender_name: str
     message: str = Field(..., min_length=1)
     proposed_refund_amount: Optional[float] = Field(default=None, ge=0)
@@ -481,7 +607,28 @@ class ContractMessageOut(BaseModel):
     created_at: datetime
 
 
+class NotificationOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    recipient_role: str
+    recipient_id: Optional[int] = None
+    category: str
+    title: str
+    message: str
+    contract_id: Optional[int] = None
+    vehicle_id: Optional[int] = None
+    is_read: bool
+    created_at: datetime
+
+
+class NotificationInboxOut(BaseModel):
+    unread_count: int
+    items: List[NotificationOut]
+
+
 class WaitlistCreate(BaseModel):
+    customer_id: Optional[int] = None
     customer_name: str = Field(..., min_length=2)
     customer_phone: str = Field(..., min_length=8)
     desired_start_datetime: datetime
@@ -494,6 +641,7 @@ class WaitlistOut(BaseModel):
 
     id: int
     vehicle_id: int
+    customer_id: Optional[int] = None
     customer_name: str
     customer_phone: str
     desired_start_datetime: datetime
@@ -618,6 +766,8 @@ class ContractOut(BaseModel):
     vehicle: Optional[VehicleOut] = None
     customer: Optional[CustomerOut] = None
     state_logs: List[ContractStateLogOut] = []
+    extensions: List[TripExtensionOut] = []
+    reviews: List[ReviewOut] = []
 
 
 class ExtraFeePreview(BaseModel):

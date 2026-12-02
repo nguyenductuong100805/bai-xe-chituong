@@ -27,6 +27,7 @@ import DriversDispatchView from "./components/DriversDispatchView";
 import FleetManagementView from "./components/FleetManagementView";
 import MessagesInboxView from "./components/MessagesInboxView";
 import MiotoExplore from "./components/MiotoExplore";
+import NotificationBell from "./components/NotificationBell";
 import ReturnCheckoutModal from "./components/ReturnCheckoutModal";
 import VehicleDetailModal from "./components/VehicleDetailModal";
 
@@ -286,13 +287,7 @@ export default function App() {
               <Plus className="h-4 w-4" /> Tạo đơn thuê mới
             </button>
 
-            <button
-              title="Thông báo vận hành"
-              className="relative rounded-xl border border-slate-200 p-2 text-slate-600 hover:bg-slate-50"
-            >
-              <Bell className="h-4 w-4" />
-              <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-rose-500" />
-            </button>
+            <NotificationBell role="ADMIN" />
 
             <div className="hidden items-center gap-2.5 border-l border-slate-200 pl-3 sm:flex">
               <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[#00236f] text-xs font-bold text-white">

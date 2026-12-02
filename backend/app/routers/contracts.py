@@ -17,10 +17,14 @@ from app.schemas.schemas import (
     ContractMessageCreate,
     ContractMessageOut,
     ContractOut,
+    ContractReviewCreateRequest,
     ContractStateLogOut,
     DashboardSummary,
     DepositConfirmRequest,
     DepositSubmitRequest,
+    ExtensionCreateRequest,
+    ExtensionPreviewRequest,
+    ExtensionResolveRequest,
     ExtraFeePreview,
     HandoverConfirmRequest,
     PolicyConfigOut,
@@ -31,6 +35,8 @@ from app.schemas.schemas import (
     RefundPreviewOut,
     ResolveNegotiationRequest,
     ReturnVehicleRequest,
+    ReviewOut,
+    TripExtensionOut,
 )
 from app.services.rental_service import RentalService
 
@@ -176,6 +182,43 @@ def confirm_handover(
     db: Session = Depends(get_db),
 ):
     return RentalService(db).confirm_handover(contract_id, payload)
+
+
+@router.post("/{contract_id}/extensions/preview", response_model=QuoteOut)
+def preview_trip_extension(
+    contract_id: int,
+    payload: ExtensionPreviewRequest,
+    db: Session = Depends(get_db),
+):
+    return RentalService(db).preview_extension(contract_id, payload).to_dict()
+
+
+@router.post("/{contract_id}/extensions", response_model=TripExtensionOut, status_code=201)
+def request_trip_extension(
+    contract_id: int,
+    payload: ExtensionCreateRequest,
+    db: Session = Depends(get_db),
+):
+    return RentalService(db).request_extension(contract_id, payload)
+
+
+@router.post("/{contract_id}/extensions/{extension_id}/resolve", response_model=ContractOut)
+def resolve_trip_extension(
+    contract_id: int,
+    extension_id: int,
+    payload: ExtensionResolveRequest,
+    db: Session = Depends(get_db),
+):
+    return RentalService(db).resolve_extension(contract_id, extension_id, payload)
+
+
+@router.post("/{contract_id}/reviews", response_model=ReviewOut, status_code=201)
+def submit_contract_two_way_review(
+    contract_id: int,
+    payload: ContractReviewCreateRequest,
+    db: Session = Depends(get_db),
+):
+    return RentalService(db).submit_two_way_review(contract_id, payload)
 
 
 @router.get("/{contract_id}/cancel-preview", response_model=RefundPreviewOut)

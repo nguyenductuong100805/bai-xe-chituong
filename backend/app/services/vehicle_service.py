@@ -6,10 +6,18 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.core.database import transaction_scope
+from app.dal.notification_dal import NotificationDAL
 from app.dal.vehicle_dal import VehicleDAL
 from app.models.entities import MaintenanceRecord, Review, Vehicle, VehicleStateLog
-from app.models.enums import RentalType, VehicleStatus
-from app.schemas.schemas import FinishMaintenanceRequest, MaintenanceRequest, ReviewCreate, VehicleCreate
+from app.models.enums import ListingStatus, RentalType, VehicleStatus
+from app.schemas.schemas import (
+    FinishMaintenanceRequest,
+    MaintenanceRequest,
+    ReviewCreate,
+    VehicleCreate,
+    VehicleListingReviewRequest,
+    VehicleListingSettingsUpdate,
+)
 from app.state_machine.vehicle_sm import (
     InvalidStateTransitionError,
     VehicleStateMachine,
@@ -21,11 +29,15 @@ class VehicleService:
     def __init__(self, db: Session):
         self.db = db
         self.vehicle_dal = VehicleDAL(db)
+        self.notif_dal = NotificationDAL(db)
 
     def list_vehicles(
         self,
         rental_type: Optional[RentalType] = None,
         vehicle_status: Optional[VehicleStatus] = None,
+        listing_status: Optional[ListingStatus] = None,
+        public_only: bool = False,
+        driver_id: Optional[int] = None,
         keyword: Optional[str] = None,
         city: Optional[str] = None,
         seats: Optional[int] = None,
@@ -40,6 +52,9 @@ class VehicleService:
         return self.vehicle_dal.filter_vehicles(
             rental_type=rental_type,
             status=vehicle_status,
+            listing_status=listing_status,
+            public_only=public_only,
+            driver_id=driver_id,
             keyword=keyword,
             city=city,
             seats=seats,
@@ -67,10 +82,28 @@ class VehicleService:
         with transaction_scope(self.db):
             data = payload.model_dump()
             gallery = data.pop("gallery_images", []) or []
+            save_as_draft = bool(data.pop("save_as_draft", False))
+            created_by_role = (data.pop("created_by_role", None) or "").upper()
+
             data["gallery_images"] = json.dumps(gallery)
             if not data.get("image_url") and gallery:
                 data["image_url"] = gallery[0]
-            vehicle = Vehicle(**data, status=VehicleStatus.AVAILABLE)
+
+            # Nếu chủ xe/đối tác đăng mới -> DRAFT hoặc PENDING_REVIEW chờ Admin duyệt;
+            # nếu Admin tạo nội bộ -> APPROVED ngay.
+            is_partner_submission = bool(data.get("driver_id")) or created_by_role == "DRIVER"
+            if save_as_draft:
+                init_listing = ListingStatus.DRAFT
+            elif is_partner_submission:
+                init_listing = ListingStatus.PENDING_REVIEW
+            else:
+                init_listing = ListingStatus.APPROVED
+
+            vehicle = Vehicle(
+                **data,
+                status=VehicleStatus.AVAILABLE,
+                listing_status=init_listing,
+            )
             self.vehicle_dal.create(vehicle)
             self.vehicle_dal.add_state_log(
                 VehicleStateLog(
@@ -78,10 +111,117 @@ class VehicleService:
                     from_status=VehicleStatus.AVAILABLE,
                     to_status=VehicleStatus.AVAILABLE,
                     trigger="INITIAL_REGISTER",
-                    note="Thêm mới xe vào hệ thống",
+                    note=f"Đăng ký xe mới (listing_status={init_listing.value})",
                 )
             )
+
+            if init_listing == ListingStatus.PENDING_REVIEW:
+                self.notif_dal.push(
+                    recipient_role="ADMIN",
+                    category="VEHICLE_APPROVAL",
+                    vehicle_id=vehicle.id,
+                    title="Xe đối tác mới chờ kiểm duyệt",
+                    message=(
+                        f"Chủ xe {vehicle.owner_name or vehicle.driver_name or 'Đối tác'} vừa đăng ký xe "
+                        f"{vehicle.brand} {vehicle.model} ({vehicle.license_plate}) chờ Admin phê duyệt."
+                    ),
+                )
             return vehicle
+
+    def review_vehicle_listing(
+        self, vehicle_id: int, payload: VehicleListingReviewRequest
+    ) -> Vehicle:
+        vehicle = self.vehicle_dal.get_by_id(vehicle_id)
+        if not vehicle:
+            raise HTTPException(status_code=404, detail="Không tìm thấy xe.")
+
+        with transaction_scope(self.db):
+            if payload.approve:
+                vehicle.listing_status = ListingStatus.APPROVED
+                vehicle.listing_reject_reason = None
+                if vehicle.driver_id:
+                    self.notif_dal.push(
+                        recipient_role="DRIVER",
+                        recipient_id=vehicle.driver_id,
+                        category="VEHICLE_APPROVAL",
+                        vehicle_id=vehicle.id,
+                        title="Xe của bạn đã được duyệt hiển thị!",
+                        message=(
+                            f"Xe {vehicle.brand} {vehicle.model} ({vehicle.license_plate}) đã được Admin phê duyệt "
+                            "và đang hiển thị công khai trên sàn tìm kiếm."
+                        ),
+                    )
+            else:
+                if not payload.reject_reason or len(payload.reject_reason.strip()) < 3:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Vui lòng nhập lý do từ chối duyệt xe (tối thiểu 3 ký tự).",
+                    )
+                vehicle.listing_status = ListingStatus.REJECTED
+                vehicle.listing_reject_reason = payload.reject_reason.strip()
+                if vehicle.driver_id:
+                    self.notif_dal.push(
+                        recipient_role="DRIVER",
+                        recipient_id=vehicle.driver_id,
+                        category="VEHICLE_APPROVAL",
+                        vehicle_id=vehicle.id,
+                        title="Hồ sơ xe bị từ chối duyệt",
+                        message=(
+                            f"Xe {vehicle.brand} {vehicle.model} ({vehicle.license_plate}) chưa đạt yêu cầu duyệt. "
+                            f"Lý do: {vehicle.listing_reject_reason}"
+                        ),
+                    )
+            return self.vehicle_dal.update(vehicle)
+
+    def update_listing_settings(
+        self, vehicle_id: int, payload: VehicleListingSettingsUpdate
+    ) -> Vehicle:
+        vehicle = self.vehicle_dal.get_by_id(vehicle_id)
+        if not vehicle:
+            raise HTTPException(status_code=404, detail="Không tìm thấy xe.")
+
+        with transaction_scope(self.db):
+            if payload.instant_book is not None:
+                vehicle.instant_book = payload.instant_book
+
+            if payload.action:
+                act = payload.action.upper()
+                if act == "PAUSE":
+                    if vehicle.listing_status != ListingStatus.APPROVED:
+                        raise HTTPException(
+                            status_code=409,
+                            detail="Chỉ xe đã được duyệt (APPROVED) mới có thể tạm ẩn.",
+                        )
+                    vehicle.listing_status = ListingStatus.PAUSED
+                elif act == "RESUME":
+                    if vehicle.listing_status != ListingStatus.PAUSED:
+                        raise HTTPException(
+                            status_code=409,
+                            detail="Chỉ xe đang tạm ẩn (PAUSED) mới có thể mở nhận khách lại ngay.",
+                        )
+                    vehicle.listing_status = ListingStatus.APPROVED
+                elif act == "SUBMIT_REVIEW":
+                    if vehicle.listing_status not in (ListingStatus.DRAFT, ListingStatus.REJECTED):
+                        raise HTTPException(
+                            status_code=409,
+                            detail="Chỉ xe ở trạng thái Nháp hoặc Bị từ chối mới cần gửi duyệt lại.",
+                        )
+                    vehicle.listing_status = ListingStatus.PENDING_REVIEW
+                    vehicle.listing_reject_reason = None
+                    self.notif_dal.push(
+                        recipient_role="ADMIN",
+                        category="VEHICLE_APPROVAL",
+                        vehicle_id=vehicle.id,
+                        title="Chủ xe gửi duyệt lại phương tiện",
+                        message=f"Xe {vehicle.brand} {vehicle.model} ({vehicle.license_plate}) vừa gửi duyệt lại.",
+                    )
+                else:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Hành động listing không hợp lệ (PAUSE | RESUME | SUBMIT_REVIEW).",
+                    )
+
+            return self.vehicle_dal.update(vehicle)
 
     def add_review(self, vehicle_id: int, payload: ReviewCreate) -> Review:
         vehicle = self.vehicle_dal.get_by_id(vehicle_id)
@@ -90,6 +230,7 @@ class VehicleService:
         with transaction_scope(self.db):
             review = Review(
                 vehicle_id=vehicle_id,
+                reviewer_role="CUSTOMER",
                 author_name=payload.author_name,
                 rating=payload.rating,
                 comment=payload.comment,
