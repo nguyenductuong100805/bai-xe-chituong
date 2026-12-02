@@ -23,6 +23,7 @@ import {
   formatVND,
   formatVehicleName,
 } from "../utils/format";
+import { formatProvinceLabel } from "../utils/provinces";
 
 export default function VehicleDetailModal({
   vehicleId,
@@ -185,7 +186,7 @@ export default function VehicleDetailModal({
               </span>
               <span>• {detail.trips_count} chuyến</span>
               <span className="flex items-center gap-1">
-                <MapPin className="h-3.5 w-3.5" /> {detail.location_district}, {detail.location_city}
+                <MapPin className="h-3.5 w-3.5" /> {detail.location_district}, {formatProvinceLabel(detail.location_city)}
               </span>
               <span className="font-mono font-semibold text-[#00236f]">{detail.license_plate}</span>
             </p>

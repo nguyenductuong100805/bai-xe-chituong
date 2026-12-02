@@ -18,6 +18,7 @@ import {
   formatVND,
   formatVehicleName,
 } from "../utils/format";
+import { summarizeVehicleProvinces } from "../utils/provinces";
 
 export default function DashboardView({
   dashboard,
@@ -64,11 +65,15 @@ export default function DashboardView({
     },
   ];
 
-  const cityGroups = ["TP.HCM", "Hà Nội", "Đà Nẵng"].map((city) => {
-    const list = vehicles.filter((v) => v.location_city === city);
-    const avail = list.filter((v) => v.status === "AVAILABLE").length;
-    return { city, total: list.length, avail };
-  });
+  const activeCityStats = summarizeVehicleProvinces(vehicles);
+  const cityGroups =
+    activeCityStats.length > 0
+      ? activeCityStats
+      : [
+          { value: "TP.HCM", label: "TP. Hồ Chí Minh", total: 0, avail: 0 },
+          { value: "Hà Nội", label: "TP. Hà Nội", total: 0, avail: 0 },
+          { value: "Đà Nẵng", label: "TP. Đà Nẵng", total: 0, avail: 0 },
+        ];
 
   return (
     <div className="space-y-6">
@@ -327,21 +332,25 @@ export default function DashboardView({
         </div>
 
         <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs">
-          <h3 className="text-base font-bold text-[#131b2e]">Phân bổ xe theo Khu vực</h3>
-          <p className="text-xs text-slate-500">Số lượng xe sẵn sàng đón khách tại từng thành phố</p>
+          <h3 className="text-base font-bold text-[#131b2e]">
+            Phân bổ xe theo Tỉnh / Thành ({activeCityStats.length} khu vực)
+          </h3>
+          <p className="text-xs text-slate-500">
+            Tự động tổng hợp số lượng xe sẵn sàng đón khách tại từng tỉnh thành trên cả nước
+          </p>
 
-          <div className="mt-4 space-y-3">
+          <div className="mt-4 max-h-64 space-y-3 overflow-y-auto pr-1">
             {cityGroups.map((g) => (
               <div
-                key={g.city}
+                key={g.value}
                 className="flex items-center justify-between rounded-xl border border-slate-100 bg-[#f2f3ff]/70 p-3.5"
               >
                 <div>
-                  <div className="text-sm font-bold text-[#131b2e]">Chi nhánh {g.city}</div>
+                  <div className="text-sm font-bold text-[#131b2e]">Khu vực {g.label}</div>
                   <div className="text-xs text-slate-500">Tổng đội xe: {g.total} xe</div>
                 </div>
                 <span
-                  className={`rounded-xl px-2.5 py-1 text-xs font-bold ${
+                  className={`whitespace-nowrap rounded-xl px-2.5 py-1 text-xs font-bold ${
                     g.avail > 0
                       ? "bg-emerald-100 text-emerald-800"
                       : "bg-rose-100 text-rose-700"

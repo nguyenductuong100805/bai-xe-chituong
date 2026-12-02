@@ -15,6 +15,8 @@ import {
   X,
 } from "lucide-react";
 import { api } from "./api/client";
+import ProvinceSelectOptions from "./components/ProvinceSelectOptions";
+import { formatProvinceLabel, matchesProvince } from "./utils/provinces";
 import AdminIncidentsView from "./components/AdminIncidentsView";
 import AuthPage from "./components/AuthPage";
 import CalendarBoard from "./components/CalendarBoard";
@@ -211,15 +213,23 @@ export default function App() {
   }
 
   const filteredVehicles = vehicles.filter((v) => {
-    if (selectedCity && v.location_city !== selectedCity) return false;
+    if (selectedCity && !matchesProvince(v.location_city, selectedCity)) return false;
     if (topSearch) {
       const kw = topSearch.toLowerCase();
-      if (!`${v.license_plate} ${v.brand} ${v.model}`.toLowerCase().includes(kw)) {
+      if (
+        !`${v.license_plate} ${v.brand} ${v.model} ${v.location_district || ""} ${v.location_city || ""} ${formatProvinceLabel(v.location_city)}`
+          .toLowerCase()
+          .includes(kw)
+      ) {
         return false;
       }
     }
     return true;
   });
+
+  const filteredContracts = selectedCity
+    ? contracts.filter((c) => matchesProvince(c.vehicle?.location_city, selectedCity))
+    : contracts;
 
   const adminDisplayName = (auth.full_name || "Quản trị viên").replace(
     /Nhà Xe Chí Tường/gi,
@@ -281,10 +291,11 @@ export default function App() {
               value={selectedCity}
               onChange={(e) => setSelectedCity(e.target.value)}
             >
-              <option value="">Toàn bộ chi nhánh</option>
-              <option value="TP.HCM">Bãi xe Tân Bình (TP.HCM)</option>
-              <option value="Hà Nội">Bãi xe Cầu Giấy (Hà Nội)</option>
-              <option value="Đà Nẵng">Bãi xe Hải Châu (Đà Nẵng)</option>
+              <ProvinceSelectOptions
+                includeAllOption
+                allLabel="Toàn bộ 63 Tỉnh / Thành"
+                vehiclesForActiveGroup={vehicles}
+              />
             </select>
           </div>
         </div>
@@ -405,7 +416,7 @@ export default function App() {
             <DashboardView
               dashboard={dashboard}
               vehicles={filteredVehicles}
-              contracts={contracts}
+              contracts={filteredContracts}
               onRefresh={loadAll}
               onCheckoutContract={(c) => setCheckoutContract(c)}
               onNavigate={setActiveTab}
@@ -422,7 +433,7 @@ export default function App() {
 
           {activeTab === "CONTRACTS" && (
             <ContractsWorkspaceView
-              contracts={contracts}
+              contracts={filteredContracts}
               onRefresh={loadAll}
               onReturnCheckout={(c) => setCheckoutContract(c)}
             />
@@ -491,7 +502,7 @@ export default function App() {
           {activeTab === "DRIVERS" && (
             <DriversDispatchView
               vehicles={filteredVehicles}
-              contracts={contracts}
+              contracts={filteredContracts}
               onCheckoutContract={(c) => setCheckoutContract(c)}
               onOpenDirectChat={(targetUid) => {
                 setDirectChatTargetUserId(targetUid);
@@ -504,7 +515,7 @@ export default function App() {
           {activeTab === "CALENDAR" && (
             <CalendarBoard
               vehicles={filteredVehicles}
-              contracts={contracts}
+              contracts={filteredContracts}
               onSelectContract={(c) => {
                 if (c.status === "ACTIVE") {
                   setCheckoutContract(c);
@@ -518,7 +529,7 @@ export default function App() {
           {activeTab === "EXPLORE" && (
             <MiotoExplore
               vehicles={filteredVehicles}
-              contracts={contracts}
+              contracts={filteredContracts}
               onViewDetail={(id) => setDetailVehicleId(id)}
             />
           )}

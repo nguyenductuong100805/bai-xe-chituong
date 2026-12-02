@@ -24,6 +24,8 @@ import {
   getUnifiedVehicleBadge,
   parseMoneyInput,
 } from "../utils/format";
+import { formatProvinceLabel, matchesProvince } from "../utils/provinces";
+import ProvinceSelectOptions from "./ProvinceSelectOptions";
 
 export default function FleetManagementView({
   vehicles,
@@ -32,6 +34,7 @@ export default function FleetManagementView({
   onBookVehicle,
 }) {
   const [filterType, setFilterType] = useState("");
+  const [filterCity, setFilterCity] = useState("");
   const [filterStatus, setFilterStatus] = useState("");
   const [filterListingStatus, setFilterListingStatus] = useState("");
   const [keyword, setKeyword] = useState("");
@@ -72,12 +75,13 @@ export default function FleetManagementView({
 
   const filtered = vehicles.filter((v) => {
     if (filterType && v.rental_type !== filterType) return false;
+    if (filterCity && !matchesProvince(v.location_city, filterCity)) return false;
     if (filterStatus && v.status !== filterStatus) return false;
     if (filterListingStatus && (v.listing_status || "APPROVED") !== filterListingStatus) return false;
     if (keyword) {
       const kw = keyword.toLowerCase();
       if (
-        !`${v.license_plate} ${v.brand} ${v.model} ${v.driver_name || ""} ${v.owner_name || ""}`
+        !`${v.license_plate} ${v.brand} ${v.model} ${v.driver_name || ""} ${v.owner_name || ""} ${v.location_district || ""} ${v.location_city || ""} ${formatProvinceLabel(v.location_city)}`
           .toLowerCase()
           .includes(kw)
       ) {
@@ -262,6 +266,18 @@ export default function FleetManagementView({
 
           <select
             className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-medium"
+            value={filterCity}
+            onChange={(e) => setFilterCity(e.target.value)}
+          >
+            <ProvinceSelectOptions
+              includeAllOption
+              allLabel="Khu vực: Toàn bộ 63 Tỉnh/Thành"
+              vehiclesForActiveGroup={vehicles}
+            />
+          </select>
+
+          <select
+            className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-medium"
             value={filterStatus}
             onChange={(e) => setFilterStatus(e.target.value)}
           >
@@ -368,7 +384,7 @@ export default function FleetManagementView({
                             </div>
                             <div className="text-[11px] text-slate-500">
                               {v.driver_phone ? `${v.driver_phone} • ` : ""}
-                              {v.location_district}, {v.location_city}
+                              {v.location_district}, {formatProvinceLabel(v.location_city)}
                             </div>
                           </div>
                         </div>
@@ -638,6 +654,20 @@ export default function FleetManagementView({
                 <option value="SELF_DRIVE">Tự lái</option>
                 <option value="WITH_DRIVER">Có tài xế</option>
               </select>
+              <select
+                className="rounded-xl border border-slate-200 px-3 py-2"
+                value={newVehicle.location_city}
+                onChange={(e) => setNewVehicle({ ...newVehicle, location_city: e.target.value })}
+              >
+                <ProvinceSelectOptions />
+              </select>
+              <input
+                required
+                placeholder="Quận / Huyện / Thành phố"
+                className="rounded-xl border border-slate-200 px-3 py-2"
+                value={newVehicle.location_district}
+                onChange={(e) => setNewVehicle({ ...newVehicle, location_district: e.target.value })}
+              />
               <input
                 type="text"
                 inputMode="numeric"

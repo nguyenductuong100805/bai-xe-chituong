@@ -8,6 +8,8 @@ import {
   formatVND,
   formatVehicleName,
 } from "../utils/format";
+import { formatProvinceLabel, matchesProvince } from "../utils/provinces";
+import ProvinceSelectOptions from "./ProvinceSelectOptions";
 
 function toISODate(d) {
   const y = d.getFullYear();
@@ -63,6 +65,7 @@ export default function CalendarBoard({
 
   // Bộ lọc tìm kiếm trực quan ngay trên bảng lịch
   const [keyword, setKeyword] = useState("");
+  const [cityFilter, setCityFilter] = useState("");
   const [rentalTypeFilter, setRentalTypeFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
 
@@ -97,18 +100,19 @@ export default function CalendarBoard({
 
   const filteredVehicles = useMemo(() => {
     return vehicles.filter((v) => {
+      if (cityFilter && !matchesProvince(v.location_city, cityFilter)) return false;
       if (rentalTypeFilter && v.rental_type !== rentalTypeFilter) return false;
       if (statusFilter === "AVAILABLE" && v.status !== "AVAILABLE") return false;
       if (statusFilter === "RENTED" && v.status !== "RENTED") return false;
       if (statusFilter === "MAINTENANCE" && v.status !== "MAINTENANCE") return false;
       if (keyword.trim()) {
         const kw = keyword.toLowerCase().trim();
-        const hay = `${v.license_plate} ${v.brand} ${v.model} ${v.driver_name || ""}`.toLowerCase();
+        const hay = `${v.license_plate} ${v.brand} ${v.model} ${v.driver_name || ""} ${v.location_district || ""} ${v.location_city || ""} ${formatProvinceLabel(v.location_city)}`.toLowerCase();
         if (!hay.includes(kw)) return false;
       }
       return true;
     });
-  }, [vehicles, rentalTypeFilter, statusFilter, keyword]);
+  }, [vehicles, cityFilter, rentalTypeFilter, statusFilter, keyword]);
 
   const shiftMonth = (delta) => {
     setCurrentMonth(
@@ -215,6 +219,18 @@ export default function CalendarBoard({
               onChange={(e) => setKeyword(e.target.value)}
             />
           </div>
+
+          <select
+            className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
+            value={cityFilter}
+            onChange={(e) => setCityFilter(e.target.value)}
+          >
+            <ProvinceSelectOptions
+              includeAllOption
+              allLabel="Tất cả khu vực"
+              vehiclesForActiveGroup={vehicles}
+            />
+          </select>
 
           <div className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs">
             <Filter className="h-3.5 w-3.5 text-slate-400" />

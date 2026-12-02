@@ -121,7 +121,22 @@ class VehicleDAL(BaseDAL[Vehicle]):
         if status is not None:
             conditions.append(Vehicle.status == status)
         if city:
-            conditions.append(Vehicle.location_city == city)
+            city_clean = city.strip().lower()
+            hcm_aliases = {
+                "tp.hcm",
+                "tphcm",
+                "tp. hồ chí minh",
+                "tp hồ chí minh",
+                "thành phố hồ chí minh",
+                "hồ chí minh",
+            }
+            hue_aliases = {"huế", "tp. huế", "thừa thiên huế", "thành phố huế"}
+            if city_clean in hcm_aliases:
+                conditions.append(func.lower(Vehicle.location_city).in_(list(hcm_aliases)))
+            elif city_clean in hue_aliases:
+                conditions.append(func.lower(Vehicle.location_city).in_(list(hue_aliases)))
+            else:
+                conditions.append(func.lower(Vehicle.location_city) == city_clean)
         if seats is not None:
             conditions.append(Vehicle.seats == seats)
         if transmission:
@@ -143,6 +158,7 @@ class VehicleDAL(BaseDAL[Vehicle]):
                     Vehicle.license_plate.ilike(pattern),
                     Vehicle.brand.ilike(pattern),
                     Vehicle.model.ilike(pattern),
+                    Vehicle.location_city.ilike(pattern),
                     Vehicle.location_district.ilike(pattern),
                     Vehicle.driver_name.ilike(pattern),
                 )

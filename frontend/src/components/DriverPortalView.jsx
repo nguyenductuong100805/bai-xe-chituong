@@ -37,6 +37,8 @@ import {
   getUnifiedVehicleBadge,
   parseMoneyInput,
 } from "../utils/format";
+import { formatProvinceLabel } from "../utils/provinces";
+import ProvinceSelectOptions from "./ProvinceSelectOptions";
 import ContractChatModal from "./ContractChatModal";
 import ContractDetailModal from "./ContractDetailModal";
 import DirectAdminChatView from "./DirectAdminChatView";
@@ -834,22 +836,24 @@ export default function DriverPortalView({
                   </select>
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-600">Thành phố</label>
+                  <label className="mb-1 block text-xs font-semibold text-slate-600">
+                    Tỉnh / Thành phố *
+                  </label>
                   <select
                     className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
                     value={vehicleForm.location_city}
                     onChange={(e) => setVehicleForm({ ...vehicleForm, location_city: e.target.value })}
                   >
-                    <option value="TP.HCM">TP.HCM</option>
-                    <option value="Hà Nội">Hà Nội</option>
-                    <option value="Đà Nẵng">Đà Nẵng</option>
+                    <ProvinceSelectOptions />
                   </select>
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-600">Quận / Huyện</label>
+                  <label className="mb-1 block text-xs font-semibold text-slate-600">
+                    Quận / Huyện / Thành phố *
+                  </label>
                   <input
                     required
-                    placeholder="VD: Quận 7, Tân Bình, Cầu Giấy..."
+                    placeholder="VD: Quận 7, TP. Thủ Đức, Gia Nghĩa, Dĩ An..."
                     className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
                     value={vehicleForm.location_district}
                     onChange={(e) =>
@@ -1593,7 +1597,9 @@ export default function DriverPortalView({
 
                         <div className="mt-2 space-y-1 text-slate-600">
                           <div>Nhiên liệu: {v.fuel_type} &bull; {v.transmission} &bull; {v.seats} chỗ</div>
-                          <div>Địa chỉ xe: {v.vehicle_address || `${v.location_district}, ${v.location_city}`}</div>
+                          <div>
+                            Địa chỉ xe: {v.vehicle_address || `${v.location_district}, ${formatProvinceLabel(v.location_city)}`}
+                          </div>
                           <div>Đơn giá gốc: <strong>{formatVND(v.daily_rate)}/ngày</strong></div>
                         </div>
 

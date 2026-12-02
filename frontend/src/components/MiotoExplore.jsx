@@ -18,6 +18,8 @@ import {
   formatVND,
   formatVehicleName,
 } from "../utils/format";
+import { formatProvinceLabel, matchesProvince } from "../utils/provinces";
+import ProvinceSelectOptions from "./ProvinceSelectOptions";
 
 const HOLDING_STATUSES = new Set([
   "AWAITING_DEPOSIT",
@@ -70,7 +72,7 @@ export default function MiotoExplore({
     const list = vehicles.filter((v) => {
       if (v.listing_status && v.listing_status !== "APPROVED") return false;
       if (filters.rental_type && v.rental_type !== filters.rental_type) return false;
-      if (filters.city && v.location_city !== filters.city) return false;
+      if (filters.city && !matchesProvince(v.location_city, filters.city)) return false;
       if (filters.seats && v.seats !== Number(filters.seats)) return false;
       if (filters.transmission && v.transmission !== filters.transmission) return false;
       if (filters.fuel_type && v.fuel_type !== filters.fuel_type) return false;
@@ -80,7 +82,7 @@ export default function MiotoExplore({
       if (onlyAvailableOnDate && (v.status !== "AVAILABLE" || busyVehicleMap[v.id])) return false;
       if (filters.keyword) {
         const kw = filters.keyword.toLowerCase();
-        const hay = `${v.brand} ${v.model} ${v.license_plate} ${v.location_district}`.toLowerCase();
+        const hay = `${v.brand} ${v.model} ${v.license_plate} ${v.location_district || ""} ${v.location_city || ""} ${formatProvinceLabel(v.location_city)}`.toLowerCase();
         if (!hay.includes(kw)) return false;
       }
       return true;
@@ -115,10 +117,13 @@ export default function MiotoExplore({
               value={filters.city}
               onChange={(e) => setFilters({ ...filters, city: e.target.value })}
             >
-              <option value="">Tất cả khu vực</option>
-              <option value="TP.HCM">TP. Hồ Chí Minh</option>
-              <option value="Hà Nội">Hà Nội</option>
-              <option value="Đà Nẵng">Đà Nẵng</option>
+              <ProvinceSelectOptions
+                includeAllOption
+                allLabel="Tất cả khu vực (63 Tỉnh/Thành)"
+                vehiclesForActiveGroup={vehicles.filter(
+                  (v) => !v.listing_status || v.listing_status === "APPROVED"
+                )}
+              />
             </select>
           </div>
 
@@ -318,7 +323,7 @@ export default function MiotoExplore({
                   <p className="mt-1 flex items-center gap-1 text-xs text-slate-500">
                     <MapPin className="h-3.5 w-3.5 shrink-0 text-slate-400" />
                     <span className="truncate">
-                      {v.location_district}, {v.location_city} • {v.license_plate}
+                      {v.location_district}, {formatProvinceLabel(v.location_city)} • {v.license_plate}
                     </span>
                   </p>
                 </div>
