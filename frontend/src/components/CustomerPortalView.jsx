@@ -1122,6 +1122,7 @@ export default function CustomerPortalView({
           vehicle={bookingTarget.vehicle}
           initialDate={bookingTarget.initialDate}
           defaultCustomer={profileForm}
+          existingCustomerContracts={myContracts}
           isCustomerMode={true}
           onClose={() => setBookingTarget(null)}
           onSuccess={() => {

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Calculator, Camera, CheckCircle2, Trash2, Upload, X } from "lucide-react";
 import { api } from "../api/client";
-import { formatDate, formatVND } from "../utils/format";
+import { formatDate, formatMoneyInput, formatVND, parseMoneyInput } from "../utils/format";
 
 export default function ReturnCheckoutModal({ contract, onClose, onSuccess }) {
   const [form, setForm] = useState({
@@ -179,23 +179,25 @@ export default function ReturnCheckoutModal({ contract, onClose, onSuccess }) {
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-500">Phí vệ sinh / khử mùi (VNĐ)</label>
               <input
-                type="number"
-                min="0"
-                step="50000"
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                value={form.cleaning_fee}
-                onChange={(e) => setForm({ ...form, cleaning_fee: e.target.value })}
+                type="text"
+                inputMode="numeric"
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold text-[#00236f]"
+                value={formatMoneyInput(form.cleaning_fee)}
+                onChange={(e) =>
+                  setForm({ ...form, cleaning_fee: parseMoneyInput(e.target.value) })
+                }
               />
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-500">Phí bồi thường hư hỏng (VNĐ)</label>
               <input
-                type="number"
-                min="0"
-                step="50000"
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                value={form.damage_fee}
-                onChange={(e) => setForm({ ...form, damage_fee: e.target.value })}
+                type="text"
+                inputMode="numeric"
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold text-[#00236f]"
+                value={formatMoneyInput(form.damage_fee)}
+                onChange={(e) =>
+                  setForm({ ...form, damage_fee: parseMoneyInput(e.target.value) })
+                }
               />
             </div>
             <div className="sm:col-span-2">

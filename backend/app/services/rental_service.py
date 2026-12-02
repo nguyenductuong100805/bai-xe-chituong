@@ -383,20 +383,22 @@ class RentalService:
                     ),
                 )
 
-            overlap_cust = self.contract_dal.find_overlapping_customer_contract(
-                customer_phone=payload.customer_phone,
-                customer_id=customer.id if customer else None,
-                start_dt=start_dt,
-                end_dt=end_dt,
-            )
-            if overlap_cust:
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail=(
-                        f"Bạn đang có đơn thuê xe {overlap_cust.contract_code} trùng khung giờ này. "
-                        "Mỗi khách hàng chỉ được đặt và điều khiển 1 xe trong cùng một thời điểm."
-                    ),
+            if payload.rental_type == RentalType.WITH_DRIVER:
+                unfinished_chauffeur = self.contract_dal.find_unfinished_customer_chauffeur_contract(
+                    customer_phone=payload.customer_phone,
+                    customer_id=customer.id if customer else None,
                 )
+                if unfinished_chauffeur:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail=(
+                            f"Tài khoản của bạn đang có đơn xe Có tài xế {unfinished_chauffeur.contract_code} "
+                            f"({unfinished_chauffeur.start_date.strftime('%d/%m/%Y')} → "
+                            f"{unfinished_chauffeur.expected_end_date.strftime('%d/%m/%Y')}) chưa hoàn thành. "
+                            "Với dịch vụ Có tài xế, mỗi tài khoản chỉ được đặt 1 xe cho đến khi xong đơn hiện tại "
+                            "(riêng xe Tự lái bạn có thể đặt nhiều xe tùy nhu cầu)."
+                        ),
+                    )
 
             if payload.rental_type == RentalType.WITH_DRIVER and vehicle.driver_id:
                 overlap_drv = self.contract_dal.find_overlapping_driver_chauffeur_contract(

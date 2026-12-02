@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { History, Plus, ShieldCheck, Wrench, X } from "lucide-react";
 import { api } from "../api/client";
-import { RENTAL_TYPE_LABEL, STATUS_META, formatVND } from "../utils/format";
+import { RENTAL_TYPE_LABEL, STATUS_META, formatMoneyInput, formatVND, parseMoneyInput } from "../utils/format";
 
 export default function VehicleList({ vehicles, onRefresh, onBookVehicle }) {
   const [filterType, setFilterType] = useState("");
@@ -297,20 +297,26 @@ export default function VehicleList({ vehicles, onRefresh, onBookVehicle }) {
                 <option value="WITH_DRIVER">Có tài xế</option>
               </select>
               <input
-                type="number"
+                type="text"
+                inputMode="numeric"
                 required
-                placeholder="Giá theo ngày"
-                className="rounded-xl border border-slate-200 px-3 py-2"
-                value={newVehicle.daily_rate}
-                onChange={(e) => setNewVehicle({ ...newVehicle, daily_rate: e.target.value })}
+                placeholder="Giá theo ngày (VNĐ)"
+                className="rounded-xl border border-slate-200 px-3 py-2 font-semibold"
+                value={formatMoneyInput(newVehicle.daily_rate)}
+                onChange={(e) =>
+                  setNewVehicle({ ...newVehicle, daily_rate: parseMoneyInput(e.target.value) })
+                }
               />
               <input
-                type="number"
+                type="text"
+                inputMode="numeric"
                 required
-                placeholder="Giá theo tháng"
-                className="rounded-xl border border-slate-200 px-3 py-2"
-                value={newVehicle.monthly_rate}
-                onChange={(e) => setNewVehicle({ ...newVehicle, monthly_rate: e.target.value })}
+                placeholder="Giá theo tháng (VNĐ)"
+                className="rounded-xl border border-slate-200 px-3 py-2 font-semibold"
+                value={formatMoneyInput(newVehicle.monthly_rate)}
+                onChange={(e) =>
+                  setNewVehicle({ ...newVehicle, monthly_rate: parseMoneyInput(e.target.value) })
+                }
               />
               {newVehicle.rental_type === "WITH_DRIVER" && (
                 <>
@@ -321,11 +327,17 @@ export default function VehicleList({ vehicles, onRefresh, onBookVehicle }) {
                     onChange={(e) => setNewVehicle({ ...newVehicle, driver_name: e.target.value })}
                   />
                   <input
-                    type="number"
-                    placeholder="Phí tài xế / ngày"
-                    className="rounded-xl border border-slate-200 px-3 py-2"
-                    value={newVehicle.driver_daily_fee}
-                    onChange={(e) => setNewVehicle({ ...newVehicle, driver_daily_fee: e.target.value })}
+                    type="text"
+                    inputMode="numeric"
+                    placeholder="Phí tài xế / ngày (VNĐ)"
+                    className="rounded-xl border border-slate-200 px-3 py-2 font-semibold"
+                    value={formatMoneyInput(newVehicle.driver_daily_fee)}
+                    onChange={(e) =>
+                      setNewVehicle({
+                        ...newVehicle,
+                        driver_daily_fee: parseMoneyInput(e.target.value),
+                      })
+                    }
                   />
                 </>
               )}

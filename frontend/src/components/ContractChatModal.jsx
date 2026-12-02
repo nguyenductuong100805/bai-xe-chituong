@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CheckCircle2, MessageSquare, Send, X, XCircle } from "lucide-react";
 import { api } from "../api/client";
-import { ROLE_LABEL_VI, formatVND } from "../utils/format";
+import { ROLE_LABEL_VI, formatMoneyInput, formatVND, parseMoneyInput } from "../utils/format";
 
 export default function ContractChatModal({
   contract,
@@ -176,13 +176,11 @@ export default function ContractChatModal({
             <div className="font-bold text-amber-900">Xử lý đề nghị hủy chuyến của khách:</div>
             <div className="mt-2 flex flex-wrap items-center gap-2">
               <input
-                type="number"
-                min="0"
-                max={contract.deposit_amount}
-                step="50000"
-                className="w-36 rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-xs font-semibold"
-                value={refundInput}
-                onChange={(e) => setRefundInput(e.target.value)}
+                type="text"
+                inputMode="numeric"
+                className="w-36 rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#00236f]"
+                value={formatMoneyInput(refundInput)}
+                onChange={(e) => setRefundInput(parseMoneyInput(e.target.value))}
               />
               <button
                 type="button"

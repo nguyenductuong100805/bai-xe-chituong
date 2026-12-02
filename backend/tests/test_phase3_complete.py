@@ -651,7 +651,7 @@ def test_prevent_same_customer_or_same_driver_running_two_cars_simultaneously(ph
         )
         assert first_booking.id is not None
 
-        # 1) Cùng Khách A cố đặt thêm xe 3 (của tài xế khác) trùng khung giờ -> chặn 409!
+        # 1) Cùng Khách A đang có đơn Có tài xế chưa xong -> đặt thêm đơn Có tài xế khác (kể cả trùng giờ hay khác ngày) đều bị chặn 409!
         with pytest.raises(HTTPException) as exc_same_cust:
             r_svc.create_contract_and_handover(
                 ContractCreateRequest(
@@ -660,16 +660,81 @@ def test_prevent_same_customer_or_same_driver_running_two_cars_simultaneously(ph
                     customer_phone="0348616240",
                     customer_id_card="079205001122",
                     rental_type=RentalType.WITH_DRIVER,
-                    start_date=date(2026, 12, 15),
-                    expected_end_date=date(2026, 12, 16),
+                    start_date=date(2026, 12, 20),
+                    expected_end_date=date(2026, 12, 21),
                     start_time="10:00",
                     end_time="17:00",
                 )
             )
         assert exc_same_cust.value.status_code == 409
-        assert "chỉ được đặt và điều khiển 1 xe" in exc_same_cust.value.detail
+        assert "chưa hoàn thành" in exc_same_cust.value.detail
 
-        # 2) Khách B khác hoàn toàn, nhưng cố đặt xe 2 do CÙNG tài xế driver_same lái trùng giờ -> chặn 409!
+        # 2) Riêng xe Tự lái (SELF_DRIVE): cùng 1 khách hàng đã xác thực GPLX đặt bao nhiêu xe khác nhau cũng được!
+        lic_svc = LicenseService(db)
+        lic_svc.submit_license_for_verification(
+            customer_id=first_booking.customer_id,
+            driver_license_number="790888999111",
+            license_class="B",
+            license_front_url="kyc-local://front_a.jpg",
+        )
+        lic_svc.review_customer_license(first_booking.customer_id, approve=True, license_class="B")
+
+        self_car_1 = v_svc.create_vehicle(
+            VehicleCreate(
+                license_plate="51K-111.22",
+                brand="Honda",
+                model="Civic",
+                year=2025,
+                seats=5,
+                rental_type=RentalType.SELF_DRIVE,
+                driver_id=driver_other.id,
+                daily_rate=1_100_000,
+                monthly_rate=24_000_000,
+            )
+        )
+        self_car_2 = v_svc.create_vehicle(
+            VehicleCreate(
+                license_plate="51K-333.44",
+                brand="Hyundai",
+                model="Accent",
+                year=2025,
+                seats=5,
+                rental_type=RentalType.SELF_DRIVE,
+                driver_id=driver_other.id,
+                daily_rate=850_000,
+                monthly_rate=18_000_000,
+            )
+        )
+        v_svc.review_vehicle_listing(self_car_1.id, VehicleListingReviewRequest(approve=True))
+        v_svc.review_vehicle_listing(self_car_2.id, VehicleListingReviewRequest(approve=True))
+
+        sd_1 = r_svc.create_contract_and_handover(
+            ContractCreateRequest(
+                vehicle_id=self_car_1.id,
+                customer_name="Khách Hàng A",
+                customer_phone="0348616240",
+                customer_id_card="079205001122",
+                customer_driver_license="790888999111",
+                rental_type=RentalType.SELF_DRIVE,
+                start_date=date(2026, 12, 15),
+                expected_end_date=date(2026, 12, 16),
+            )
+        )
+        sd_2 = r_svc.create_contract_and_handover(
+            ContractCreateRequest(
+                vehicle_id=self_car_2.id,
+                customer_name="Khách Hàng A",
+                customer_phone="0348616240",
+                customer_id_card="079205001122",
+                customer_driver_license="790888999111",
+                rental_type=RentalType.SELF_DRIVE,
+                start_date=date(2026, 12, 15),
+                expected_end_date=date(2026, 12, 16),
+            )
+        )
+        assert sd_1.id is not None and sd_2.id is not None
+
+        # 3) Khách B khác hoàn toàn, nhưng cố đặt xe 2 do CÙNG tài xế driver_same lái trùng giờ -> chặn 409!
         with pytest.raises(HTTPException) as exc_same_driver:
             r_svc.create_contract_and_handover(
                 ContractCreateRequest(

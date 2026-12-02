@@ -18,8 +18,10 @@ import {
   RENTAL_TYPE_LABEL,
   STATUS_META,
   VEHICLE_TRIGGER_LABEL_VI,
+  formatMoneyInput,
   formatVND,
   formatVehicleName,
+  parseMoneyInput,
 } from "../utils/format";
 
 export default function FleetManagementView({
@@ -647,20 +649,26 @@ export default function FleetManagementView({
                 <option value="WITH_DRIVER">Có tài xế</option>
               </select>
               <input
-                type="number"
+                type="text"
+                inputMode="numeric"
                 required
-                placeholder="Giá theo ngày"
-                className="rounded-xl border border-slate-200 px-3 py-2"
-                value={newVehicle.daily_rate}
-                onChange={(e) => setNewVehicle({ ...newVehicle, daily_rate: e.target.value })}
+                placeholder="Giá theo ngày (VNĐ)"
+                className="rounded-xl border border-slate-200 px-3 py-2 font-semibold text-[#00236f]"
+                value={formatMoneyInput(newVehicle.daily_rate)}
+                onChange={(e) =>
+                  setNewVehicle({ ...newVehicle, daily_rate: parseMoneyInput(e.target.value) })
+                }
               />
               <input
-                type="number"
+                type="text"
+                inputMode="numeric"
                 required
-                placeholder="Giá theo tháng"
-                className="rounded-xl border border-slate-200 px-3 py-2"
-                value={newVehicle.monthly_rate}
-                onChange={(e) => setNewVehicle({ ...newVehicle, monthly_rate: e.target.value })}
+                placeholder="Giá theo tháng (VNĐ)"
+                className="rounded-xl border border-slate-200 px-3 py-2 font-semibold text-[#00236f]"
+                value={formatMoneyInput(newVehicle.monthly_rate)}
+                onChange={(e) =>
+                  setNewVehicle({ ...newVehicle, monthly_rate: parseMoneyInput(e.target.value) })
+                }
               />
               <div className="col-span-2 flex justify-end gap-2 pt-2">
                 <button

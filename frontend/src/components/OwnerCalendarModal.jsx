@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Calendar, ChevronLeft, ChevronRight, Lock, Unlock, X } from "lucide-react";
 import { api } from "../api/client";
-import { formatVND } from "../utils/format";
+import { formatMoneyInput, formatVND, parseMoneyInput } from "../utils/format";
 
 function toISODate(d) {
   const y = d.getFullYear();
@@ -263,14 +263,16 @@ export default function OwnerCalendarModal({ vehicle, onClose, onUpdated }) {
                   Giá riêng / ngày (VNĐ, để trống = giá mặc định)
                 </label>
                 <input
-                  type="number"
-                  min="0"
-                  step="50000"
-                  placeholder={String(vehicle.daily_rate)}
-                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
-                  value={rangeForm.custom_daily_rate}
+                  type="text"
+                  inputMode="numeric"
+                  placeholder={formatMoneyInput(vehicle.daily_rate)}
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-[#00236f]"
+                  value={formatMoneyInput(rangeForm.custom_daily_rate)}
                   onChange={(e) =>
-                    setRangeForm({ ...rangeForm, custom_daily_rate: e.target.value })
+                    setRangeForm({
+                      ...rangeForm,
+                      custom_daily_rate: parseMoneyInput(e.target.value, { allowEmpty: true }),
+                    })
                   }
                 />
               </div>

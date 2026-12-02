@@ -17,10 +17,21 @@ import {
 import { api } from "../api/client";
 import { CHAUFFEUR_PACKAGE_OPTIONS, formatDate, formatDateTime, formatVND, formatVehicleName } from "../utils/format";
 
+const UNFINISHED_CONTRACT_STATUSES = new Set([
+  "REQUESTED",
+  "AWAITING_DEPOSIT",
+  "DEPOSIT_SUBMITTED",
+  "CONFIRMED",
+  "PENDING_HANDOVER",
+  "NEGOTIATING_CANCEL",
+  "ACTIVE",
+]);
+
 export default function BookingModal({
   vehicle,
   initialDate,
   defaultCustomer,
+  existingCustomerContracts = [],
   isCustomerMode = false,
   onClose,
   onSuccess,
@@ -81,6 +92,15 @@ export default function BookingModal({
     if (Number.isNaN(pickStart.getTime()) || Number.isNaN(pickEnd.getTime())) return false;
     return pickStart < slotEnd && pickEnd > slotStart;
   });
+
+  // Với dịch vụ Có tài xế: mỗi tài khoản chỉ được giữ 1 đơn Có tài xế cho đến khi hoàn thành đơn hiện tại
+  // (Riêng Tự lái khách được đặt bao nhiêu xe tùy nhu cầu)
+  const unfinishedChauffeurContract =
+    isCustomerMode && form.rental_type === "WITH_DRIVER"
+      ? existingCustomerContracts.find(
+          (c) => c.rental_type === "WITH_DRIVER" && UNFINISHED_CONTRACT_STATUSES.has(c.status)
+        ) || null
+      : null;
 
   // Gọi bộ tính giá thống nhất trên hệ thống
   useEffect(() => {
@@ -252,9 +272,11 @@ export default function BookingModal({
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-5 p-6">
-          {(error || quoteError || overlappingBusySlot) && (
+          {(error || quoteError || overlappingBusySlot || unfinishedChauffeurContract) && (
             <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">
-              {overlappingBusySlot
+              {unfinishedChauffeurContract
+                ? `Tài khoản của bạn đang có đơn xe Có tài xế ${unfinishedChauffeurContract.contract_code} (${formatDate(unfinishedChauffeurContract.start_date)} → ${formatDate(unfinishedChauffeurContract.expected_end_date)}) chưa hoàn thành. Với dịch vụ Có tài xế, bạn chỉ được đặt 1 xe cho tới khi xong đơn hiện tại (riêng xe Tự lái bạn có thể đặt nhiều xe tùy ý).`
+                : overlappingBusySlot
                 ? `Khung thời gian bạn chọn bị trùng với lịch xe đã đặt (${formatDateTime(overlappingBusySlot.start_datetime)} → ${formatDateTime(overlappingBusySlot.expected_end_datetime)}). Vui lòng chọn ngày trống khác!`
                 : error || quoteError}
             </div>
@@ -781,7 +803,12 @@ export default function BookingModal({
             </button>
             <button
               type="submit"
-              disabled={submitting || !!quoteError || !!overlappingBusySlot}
+              disabled={
+                submitting ||
+                !!quoteError ||
+                !!overlappingBusySlot ||
+                !!unfinishedChauffeurContract
+              }
               className="rounded-xl bg-emerald-600 px-5 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
             >
               {submitting

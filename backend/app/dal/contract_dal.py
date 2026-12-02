@@ -131,16 +131,19 @@ class ContractDAL(BaseDAL[RentalContract]):
             stmt = stmt.where(RentalContract.id != exclude_contract_id)
         return self.db.execute(stmt).scalar_one_or_none()
 
-    def find_overlapping_customer_contract(
+    def find_unfinished_customer_chauffeur_contract(
         self,
         *,
         customer_phone: Optional[str],
         customer_id: Optional[int],
-        start_dt: datetime,
-        end_dt: datetime,
         exclude_contract_id: Optional[int] = None,
     ) -> Optional[RentalContract]:
-        """Chặn cùng 1 khách hàng đặt / lái 2 xe khác nhau chạy cùng một khung giờ."""
+        """
+        Quy tắc đặt xe Có tài xế của khách hàng:
+        Mỗi tài khoản khách hàng chỉ được giữ 1 đơn thuê xe Có tài xế (WITH_DRIVER) tại một thời điểm;
+        khi đơn Có tài xế hiện tại chưa hoàn thành thì không được đặt thêm đơn Có tài xế khác.
+        (Riêng xe Tự lái khách hàng được phép đặt nhiều xe tùy nhu cầu.)
+        """
         identity_clauses = []
         if customer_id is not None:
             identity_clauses.append(RentalContract.customer_id == customer_id)
@@ -149,14 +152,16 @@ class ContractDAL(BaseDAL[RentalContract]):
         if not identity_clauses:
             return None
 
+        unfinished_statuses = list(SLOT_HOLDING_STATUSES | {ContractStatus.REQUESTED})
         stmt = (
             select(RentalContract)
             .join(Customer, Customer.id == RentalContract.customer_id)
             .where(
                 or_(*identity_clauses),
-                RentalContract.status.in_(list(SLOT_HOLDING_STATUSES)),
-                self._overlap_time_clause(start_dt, end_dt),
+                RentalContract.rental_type == RentalType.WITH_DRIVER,
+                RentalContract.status.in_(unfinished_statuses),
             )
+            .order_by(RentalContract.id.desc())
             .limit(1)
         )
         if exclude_contract_id is not None:

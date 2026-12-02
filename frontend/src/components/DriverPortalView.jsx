@@ -32,8 +32,10 @@ import {
   STATUS_META,
   formatDate,
   formatDateTime,
+  formatMoneyInput,
   formatVND,
   formatVehicleName,
+  parseMoneyInput,
 } from "../utils/format";
 import ContractChatModal from "./ContractChatModal";
 import HandoverConfirmModal from "./HandoverConfirmModal";
@@ -778,25 +780,29 @@ export default function DriverPortalView({
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-600">Giá thuê / ngày (VNĐ)</label>
                   <input
-                    type="number"
+                    type="text"
+                    inputMode="numeric"
                     required
-                    min="100000"
-                    step="50000"
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                    value={vehicleForm.daily_rate}
-                    onChange={(e) => setVehicleForm({ ...vehicleForm, daily_rate: e.target.value })}
+                    placeholder="VD: 1.000.000"
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold text-[#00236f]"
+                    value={formatMoneyInput(vehicleForm.daily_rate)}
+                    onChange={(e) =>
+                      setVehicleForm({ ...vehicleForm, daily_rate: parseMoneyInput(e.target.value) })
+                    }
                   />
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-600">Giá thuê / tháng (VNĐ)</label>
                   <input
-                    type="number"
+                    type="text"
+                    inputMode="numeric"
                     required
-                    min="1000000"
-                    step="500000"
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                    value={vehicleForm.monthly_rate}
-                    onChange={(e) => setVehicleForm({ ...vehicleForm, monthly_rate: e.target.value })}
+                    placeholder="VD: 22.000.000"
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold text-[#00236f]"
+                    value={formatMoneyInput(vehicleForm.monthly_rate)}
+                    onChange={(e) =>
+                      setVehicleForm({ ...vehicleForm, monthly_rate: parseMoneyInput(e.target.value) })
+                    }
                   />
                 </div>
 
@@ -830,12 +836,14 @@ export default function DriverPortalView({
                     Phí vượt giới hạn (VNĐ/km)
                   </label>
                   <input
-                    type="number"
-                    min="0"
-                    step="1000"
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                    value={vehicleForm.extra_km_fee}
-                    onChange={(e) => setVehicleForm({ ...vehicleForm, extra_km_fee: e.target.value })}
+                    type="text"
+                    inputMode="numeric"
+                    placeholder="VD: 5.000"
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold"
+                    value={formatMoneyInput(vehicleForm.extra_km_fee)}
+                    onChange={(e) =>
+                      setVehicleForm({ ...vehicleForm, extra_km_fee: parseMoneyInput(e.target.value) })
+                    }
                   />
                 </div>
                 <div>
@@ -843,32 +851,53 @@ export default function DriverPortalView({
                     Phí quá giờ chủ xe quy định (VNĐ/giờ)
                   </label>
                   <input
-                    type="number"
-                    min="0"
-                    step="10000"
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                    value={vehicleForm.late_hour_fee}
-                    onChange={(e) => setVehicleForm({ ...vehicleForm, late_hour_fee: e.target.value })}
+                    type="text"
+                    inputMode="numeric"
+                    placeholder="VD: 100.000"
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold"
+                    value={formatMoneyInput(vehicleForm.late_hour_fee)}
+                    onChange={(e) =>
+                      setVehicleForm({ ...vehicleForm, late_hour_fee: parseMoneyInput(e.target.value) })
+                    }
                   />
                 </div>
 
                 {vehicleForm.rental_type === "WITH_DRIVER" && (
-                  <div className="sm:col-span-2 grid grid-cols-1 gap-3 rounded-2xl border border-cyan-200 bg-cyan-50/40 p-4 sm:grid-cols-3">
-                    <div className="sm:col-span-3 text-xs font-bold text-[#004e5c]">
+                  <div className="sm:col-span-2 grid grid-cols-1 gap-3 rounded-2xl border border-cyan-200 bg-cyan-50/40 p-4 sm:grid-cols-4">
+                    <div className="sm:col-span-4 text-xs font-bold text-[#004e5c]">
                       Biểu phí gói dịch vụ Có tài xế (Nội thành / Liên tỉnh / Lưu trú qua đêm)
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                        Phí tài xế theo ngày (VNĐ/ngày)
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm font-semibold"
+                        value={formatMoneyInput(vehicleForm.driver_daily_fee)}
+                        onChange={(e) =>
+                          setVehicleForm({
+                            ...vehicleForm,
+                            driver_daily_fee: parseMoneyInput(e.target.value),
+                          })
+                        }
+                      />
                     </div>
                     <div>
                       <label className="mb-1 block text-[11px] font-semibold text-slate-600">
                         Phí tài xế nội thành theo giờ (VNĐ/giờ)
                       </label>
                       <input
-                        type="number"
-                        min="0"
-                        step="10000"
-                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm"
-                        value={vehicleForm.chauffeur_hourly_rate}
+                        type="text"
+                        inputMode="numeric"
+                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm font-semibold"
+                        value={formatMoneyInput(vehicleForm.chauffeur_hourly_rate)}
                         onChange={(e) =>
-                          setVehicleForm({ ...vehicleForm, chauffeur_hourly_rate: e.target.value })
+                          setVehicleForm({
+                            ...vehicleForm,
+                            chauffeur_hourly_rate: parseMoneyInput(e.target.value),
+                          })
                         }
                       />
                     </div>
@@ -877,15 +906,14 @@ export default function DriverPortalView({
                         Cước liên tỉnh theo quãng đường (VNĐ/km)
                       </label>
                       <input
-                        type="number"
-                        min="0"
-                        step="1000"
-                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm"
-                        value={vehicleForm.chauffeur_intercity_per_km}
+                        type="text"
+                        inputMode="numeric"
+                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm font-semibold"
+                        value={formatMoneyInput(vehicleForm.chauffeur_intercity_per_km)}
                         onChange={(e) =>
                           setVehicleForm({
                             ...vehicleForm,
-                            chauffeur_intercity_per_km: e.target.value,
+                            chauffeur_intercity_per_km: parseMoneyInput(e.target.value),
                           })
                         }
                       />
@@ -895,13 +923,15 @@ export default function DriverPortalView({
                         Phụ phí tài xế nghỉ qua đêm (VNĐ/đêm)
                       </label>
                       <input
-                        type="number"
-                        min="0"
-                        step="50000"
-                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm"
-                        value={vehicleForm.driver_overnight_fee}
+                        type="text"
+                        inputMode="numeric"
+                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm font-semibold"
+                        value={formatMoneyInput(vehicleForm.driver_overnight_fee)}
                         onChange={(e) =>
-                          setVehicleForm({ ...vehicleForm, driver_overnight_fee: e.target.value })
+                          setVehicleForm({
+                            ...vehicleForm,
+                            driver_overnight_fee: parseMoneyInput(e.target.value),
+                          })
                         }
                       />
                     </div>
@@ -964,13 +994,15 @@ export default function DriverPortalView({
                           Phí giao thêm ngoài bán kính (VNĐ/km)
                         </label>
                         <input
-                          type="number"
-                          min="0"
-                          step="1000"
-                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm"
-                          value={vehicleForm.delivery_fee_per_km}
+                          type="text"
+                          inputMode="numeric"
+                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm font-semibold"
+                          value={formatMoneyInput(vehicleForm.delivery_fee_per_km)}
                           onChange={(e) =>
-                            setVehicleForm({ ...vehicleForm, delivery_fee_per_km: e.target.value })
+                            setVehicleForm({
+                              ...vehicleForm,
+                              delivery_fee_per_km: parseMoneyInput(e.target.value),
+                            })
                           }
                         />
                       </div>

@@ -5,8 +5,10 @@ import {
   CONTRACT_STATUS_META,
   ROLE_LABEL_VI,
   formatDate,
+  formatMoneyInput,
   formatVND,
   formatVehicleName,
+  parseMoneyInput,
 } from "../utils/format";
 
 export default function MessagesInboxView({
@@ -347,13 +349,11 @@ export default function MessagesInboxView({
                     </span>
                     <div className="flex items-center gap-2">
                       <input
-                        type="number"
-                        min="0"
-                        max={activeContract.deposit_amount}
-                        step="50000"
-                        className="w-32 rounded-lg border border-amber-300 bg-white px-2.5 py-1 font-semibold"
-                        value={refundInput}
-                        onChange={(e) => setRefundInput(e.target.value)}
+                        type="text"
+                        inputMode="numeric"
+                        className="w-36 rounded-lg border border-amber-300 bg-white px-2.5 py-1 font-semibold text-[#00236f]"
+                        value={formatMoneyInput(refundInput)}
+                        onChange={(e) => setRefundInput(parseMoneyInput(e.target.value))}
                       />
                       <button
                         type="button"

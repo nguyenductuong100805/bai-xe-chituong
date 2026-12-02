@@ -7,7 +7,9 @@ import {
   ROLE_LABEL_VI,
   SEVERITY_META,
   formatDateTime,
+  formatMoneyInput,
   formatVND,
+  parseMoneyInput,
 } from "../utils/format";
 
 export default function AdminIncidentsView({ onResolved }) {
@@ -270,15 +272,14 @@ export default function AdminIncidentsView({ onResolved }) {
                       Số tiền bồi hoàn / khấu trừ chốt cuối cùng (VNĐ)
                     </label>
                     <input
-                      type="number"
-                      min="0"
-                      step="50000"
+                      type="text"
+                      inputMode="numeric"
                       className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-bold text-[#00236f]"
-                      value={resolutionForm.resolved_compensation_amount}
+                      value={formatMoneyInput(resolutionForm.resolved_compensation_amount)}
                       onChange={(e) =>
                         setResolutionForm({
                           ...resolutionForm,
-                          resolved_compensation_amount: e.target.value,
+                          resolved_compensation_amount: parseMoneyInput(e.target.value),
                         })
                       }
                     />

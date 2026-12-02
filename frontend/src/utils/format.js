@@ -1,10 +1,32 @@
 export const formatVND = (amount) => {
-  if (amount === null || amount === undefined || Number.isNaN(amount)) return "0 ₫";
-  return new Intl.NumberFormat("vi-VN", {
-    style: "currency",
-    currency: "VND",
-    maximumFractionDigits: 0,
-  }).format(amount);
+  if (amount === null || amount === undefined || Number.isNaN(Number(amount))) return "0 ₫";
+  const n = Math.round(Number(amount));
+  const sign = n < 0 ? "-" : "";
+  const formatted = Math.abs(n)
+    .toString()
+    .replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  return `${sign}${formatted} ₫`;
+};
+
+/**
+ * Định dạng số tiền trực tiếp trong ô nhập: cứ mỗi 3 chữ số tự động thêm dấu chấm "."
+ * Ví dụ: 1500000 -> "1.500.000"
+ */
+export const formatMoneyInput = (val) => {
+  if (val === null || val === undefined || val === "") return "";
+  const digits = String(val).replace(/\D/g, "");
+  if (!digits) return "";
+  const normalized = digits.replace(/^0+(?=\d)/, "");
+  return normalized.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+};
+
+/**
+ * Lọc chuỗi người dùng gõ trong ô tiền tệ (có dấu chấm) về chuỗi số nguyên sạch để lưu state / gửi lên server.
+ */
+export const parseMoneyInput = (raw, { allowEmpty = false } = {}) => {
+  const digits = String(raw ?? "").replace(/\D/g, "");
+  if (!digits) return allowEmpty ? "" : "0";
+  return digits.replace(/^0+(?=\d)/, "");
 };
 
 export const formatDate = (dateStr) => {

@@ -7,7 +7,9 @@ import {
   ROLE_LABEL_VI,
   SEVERITY_META,
   formatDateTime,
+  formatMoneyInput,
   formatVND,
+  parseMoneyInput,
 } from "../utils/format";
 
 export default function IncidentReportModal({
@@ -186,13 +188,14 @@ export default function IncidentReportModal({
                 Số tiền yêu cầu bồi thường / hoàn trả dự kiến (VNĐ, không bắt buộc)
               </label>
               <input
-                type="number"
-                min="0"
-                step="50000"
+                type="text"
+                inputMode="numeric"
                 placeholder="0"
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                value={form.claimed_amount}
-                onChange={(e) => setForm({ ...form, claimed_amount: e.target.value })}
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold text-[#00236f]"
+                value={formatMoneyInput(form.claimed_amount)}
+                onChange={(e) =>
+                  setForm({ ...form, claimed_amount: parseMoneyInput(e.target.value) })
+                }
               />
             </div>
 
