@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   CalendarDays,
@@ -77,64 +77,98 @@ export default function App() {
   const [adminMsgSubTab, setAdminMsgSubTab] = useState("DIRECT"); // DIRECT | CONTRACT
   const [directChatTargetUserId, setDirectChatTargetUserId] = useState(null);
   const [adminDirectUnread, setAdminDirectUnread] = useState(0);
+  const [notificationsInbox, setNotificationsInbox] = useState({ unread_count: 0, items: [] });
+  const syncInFlightRef = useRef(false);
 
   const handleLoginSuccess = useCallback(
     (authData) => {
-      setAuth(authData);
-      localStorage.setItem(storageKey, JSON.stringify(authData));
+      setAuth((prev) => {
+        const merged = {
+          ...authData,
+          access_token: authData?.access_token || prev?.access_token || null,
+        };
+        localStorage.setItem(storageKey, JSON.stringify(merged));
+        if (
+          prev &&
+          prev.user_id === merged.user_id &&
+          prev.role === merged.role &&
+          prev.full_name === merged.full_name &&
+          prev.avatar_url === merged.avatar_url &&
+          prev.customer?.id === merged.customer?.id &&
+          prev.customer?.license_status === merged.customer?.license_status &&
+          prev.customer?.license_class === merged.customer?.license_class &&
+          prev.customer?.avatar_url === merged.customer?.avatar_url &&
+          prev.driver?.id === merged.driver?.id &&
+          prev.driver?.license_class === merged.driver?.license_class &&
+          prev.driver?.avatar_url === merged.driver?.avatar_url &&
+          prev.driver?.bank_account_number === merged.driver?.bank_account_number &&
+          prev.driver?.payment_qr_url === merged.driver?.payment_qr_url
+        ) {
+          return prev;
+        }
+        return merged;
+      });
     },
     [storageKey]
   );
 
-  // Luôn đồng bộ hồ sơ & ảnh đại diện mới nhất từ CSDL mỗi khi tải trang (F5)
-  useEffect(() => {
-    if (!auth?.user_id) return;
-    api
-      .getProfile(auth.user_id)
-      .then((fresh) => {
-        if (fresh?.user_id) {
-          handleLoginSuccess(fresh);
-        }
-      })
-      .catch(() => {});
-  }, [auth?.user_id, handleLoginSuccess]);
+  const authUserId = auth?.user_id || null;
+  const authRole = auth?.role || null;
+  const authToken = auth?.access_token || null;
 
   const loadAll = useCallback(async () => {
-    if (!auth) return;
+    if (!authUserId || !authToken) return;
+    if (syncInFlightRef.current) return;
+    syncInFlightRef.current = true;
     try {
-      const isAdmin = auth.role === "ADMIN";
-      const [dash, vehs, ctrs, msgSum, directUnread] = await Promise.all([
-        isAdmin ? api.getDashboard().catch(() => null) : Promise.resolve(null),
-        api.getVehicles(),
-        auth.access_token ? api.getContracts().catch(() => []) : Promise.resolve([]),
-        auth.access_token ? api.getMessagesSummary().catch(() => ({})) : Promise.resolve({}),
-        isAdmin && auth.access_token
-          ? api.getDirectUnreadCount().catch(() => ({ unread_count: 0 }))
-          : Promise.resolve({ unread_count: 0 }),
-      ]);
-      if (isAdmin && dash) setDashboard(dash);
-      if (isAdmin) setAdminDirectUnread(directUnread?.unread_count || 0);
-      setVehicles(vehs);
-      setContracts(ctrs);
-      setMessagesSummary(msgSum || {});
+      const sync = await api.getWorkspaceSync();
+      if (sync?.profile?.user_id) {
+        handleLoginSuccess(sync.profile);
+      }
+      if (Array.isArray(sync?.vehicles)) {
+        setVehicles(sync.vehicles);
+      }
+      if (Array.isArray(sync?.contracts)) {
+        setContracts(sync.contracts);
+      }
+      if (sync?.messages_summary && typeof sync.messages_summary === "object") {
+        setMessagesSummary(sync.messages_summary);
+      }
+      if (typeof sync?.direct_unread_count === "number") {
+        setAdminDirectUnread(sync.direct_unread_count);
+      }
+      if (sync?.notifications && Array.isArray(sync.notifications.items)) {
+        setNotificationsInbox(sync.notifications);
+      }
+      if (authRole === "ADMIN" && sync?.dashboard) {
+        setDashboard(sync.dashboard);
+      }
     } catch {
-      // Bỏ qua lỗi mạng tạm thời, giữ nguyên dữ liệu đang hiển thị
+      // Giữ nguyên toàn bộ danh sách xe / đơn đặt / tin nhắn hiện tại khi mạng chập chờn
+    } finally {
+      syncInFlightRef.current = false;
     }
-  }, [auth]);
+  }, [authUserId, authRole, authToken, handleLoginSuccess]);
 
   useEffect(() => {
-    if (!auth) return;
+    if (!authUserId || !authToken) return undefined;
     loadAll();
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") {
         loadAll();
       }
-    }, 15000);
+    }, 12000);
     return () => clearInterval(timer);
-  }, [auth, loadAll]);
+  }, [authUserId, authToken, loadAll]);
 
   const handleLogout = () => {
     setAuth(null);
+    setVehicles([]);
+    setContracts([]);
+    setMessagesSummary({});
+    setDashboard(null);
+    setAdminDirectUnread(0);
+    setNotificationsInbox({ unread_count: 0, items: [] });
     localStorage.removeItem(storageKey);
   };
 
@@ -149,6 +183,9 @@ export default function App() {
         vehicles={vehicles}
         contracts={contracts}
         messagesSummary={messagesSummary}
+        directUnreadCount={adminDirectUnread}
+        notificationsInbox={notificationsInbox}
+        onDirectUnreadChange={setAdminDirectUnread}
         onRefresh={loadAll}
         onProfileUpdated={handleLoginSuccess}
         onLogout={handleLogout}
@@ -163,6 +200,9 @@ export default function App() {
         vehicles={vehicles}
         contracts={contracts}
         messagesSummary={messagesSummary}
+        directUnreadCount={adminDirectUnread}
+        notificationsInbox={notificationsInbox}
+        onDirectUnreadChange={setAdminDirectUnread}
         onRefresh={loadAll}
         onProfileUpdated={handleLoginSuccess}
         onLogout={handleLogout}
@@ -342,7 +382,7 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-3">
-            <NotificationBell role="ADMIN" />
+            <NotificationBell role="ADMIN" externalInbox={notificationsInbox} />
 
             <div className="hidden items-center gap-2.5 border-l border-slate-200 pl-3 sm:flex">
               {auth.avatar_url ? (

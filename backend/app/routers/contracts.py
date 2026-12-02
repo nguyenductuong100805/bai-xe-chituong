@@ -1,7 +1,9 @@
 from datetime import date
+import time
 from typing import List, Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db, transaction_scope
@@ -14,12 +16,18 @@ from app.core.security import (
     require_principal,
     require_roles,
     sanitize_contract_out,
+    sanitize_vehicle_out,
 )
 from app.dal.auth_dal import AuthDAL
 from app.dal.contract_dal import ContractDAL
+from app.dal.direct_message_dal import DirectMessageDAL
+from app.dal.notification_dal import NotificationDAL
 from app.dal.policy_dal import PolicyDAL, PromoDAL
 from app.dal.report_dal import ReportDAL
+from app.dal.vehicle_dal import VehicleDAL
+from app.models.entities import Vehicle
 from app.models.enums import ContractStatus
+from app.routers.auth import _build_auth_response
 from app.schemas.schemas import (
     BookingApprovalRequest,
     BookingRejectionRequest,
@@ -38,6 +46,7 @@ from app.schemas.schemas import (
     ExtensionResolveRequest,
     ExtraFeePreview,
     HandoverConfirmRequest,
+    NotificationOut,
     PolicyConfigOut,
     PolicyConfigUpdate,
     PromoCodeOut,
@@ -52,6 +61,53 @@ from app.schemas.schemas import (
 from app.services.rental_service import RentalService
 
 router = APIRouter(prefix="/api/contracts", tags=["Contracts & Rentals"])
+
+_LAST_EXPIRY_SWEEP_TS: float = 0.0
+
+
+def _throttled_expire_overdue(db: Session, min_interval_sec: float = 20.0) -> None:
+    global _LAST_EXPIRY_SWEEP_TS
+    now_ts = time.monotonic()
+    if now_ts - _LAST_EXPIRY_SWEEP_TS < min_interval_sec:
+        return
+    _LAST_EXPIRY_SWEEP_TS = now_ts
+    RentalService(db).expire_overdue_contracts()
+
+
+def _resolve_actor_scope(db: Session, principal: Principal):
+    auth_dal = AuthDAL(db)
+    user = auth_dal.get_by_id(principal.user_id)
+    eff_customer_id = principal.customer_id or (user.customer_id if user else None)
+    eff_driver_id = principal.driver_id or (user.driver_id if user else None)
+    driver_phone = None
+    if principal.role == "DRIVER" and eff_driver_id:
+        drv = auth_dal.get_driver_by_id(eff_driver_id)
+        if drv and drv.phone:
+            driver_phone = drv.phone.strip()
+            # Tự động gắn driver_id cho các xe cũ cùng SĐT tài xế nhưng bị khuyết driver_id
+            orphan_vehs = list(
+                db.execute(
+                    select(Vehicle).where(
+                        Vehicle.driver_id.is_(None),
+                        Vehicle.driver_phone == driver_phone,
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            if orphan_vehs:
+                with transaction_scope(db):
+                    for ov in orphan_vehs:
+                        ov.driver_id = eff_driver_id
+                        db.add(ov)
+    resolved_principal = Principal(
+        user_id=principal.user_id,
+        username=principal.username,
+        role=principal.role,
+        customer_id=eff_customer_id,
+        driver_id=eff_driver_id,
+    )
+    return auth_dal, user, resolved_principal, eff_customer_id, eff_driver_id, driver_phone
 
 
 def _get_contract_or_404(db: Session, contract_id: int):
@@ -91,42 +147,112 @@ def preview_quote(
     return RentalService(db).calculate_quote(payload).to_dict()
 
 
+@router.get("/workspace-sync")
+def workspace_sync(
+    principal: Principal = Depends(require_principal),
+    db: Session = Depends(get_db),
+):
+    """
+    Điểm đồng bộ hợp nhất 1-chạm cho toàn bộ giao diện (Khách hàng, Chủ xe, Admin):
+    Chỉ mở 1 phiên kết nối CSDL duy nhất thay cho 6–7 request rời rạc, loại bỏ hoàn toàn
+    hiện tượng nghẽn pool trên Serverless và chống nhấp nháy mất danh sách đơn.
+    """
+    _throttled_expire_overdue(db)
+    auth_dal, user, resolved, eff_cid, eff_did, drv_phone = _resolve_actor_scope(db, principal)
+    contract_dal = ContractDAL(db)
+    veh_dal = VehicleDAL(db)
+
+    profile_out = _build_auth_response(auth_dal, user).model_dump(mode="json") if user else None
+
+    vehs = veh_dal.list_all_ordered(
+        public_only=(resolved.role == "CUSTOMER"),
+        slim_media=True,
+    )
+    sanitized_vehicles = [
+        sanitize_vehicle_out(v, resolved).model_dump(mode="json") for v in vehs
+    ]
+
+    if resolved.role == "ADMIN":
+        ctrs = contract_dal.list_detailed(slim_media=True)
+    elif resolved.role == "CUSTOMER":
+        ctrs = contract_dal.list_detailed(customer_id=eff_cid or -1, slim_media=True)
+    elif resolved.role == "DRIVER":
+        ctrs = contract_dal.list_detailed(
+            driver_id=eff_did or -1,
+            driver_phone=drv_phone,
+            slim_media=True,
+        )
+    else:
+        ctrs = []
+
+    sanitized_contracts = [
+        sanitize_contract_out(c, resolved).model_dump(mode="json") for c in ctrs
+    ]
+    contract_ids = [c.id for c in ctrs]
+    messages_summary = contract_dal.get_messages_summary_map(contract_ids)
+
+    direct_unread_count = 0
+    try:
+        with db.begin_nested():
+            dm_dal = DirectMessageDAL(db)
+            if resolved.role == "ADMIN":
+                direct_unread_count = dm_dal.count_unread_for_admin()
+            else:
+                direct_unread_count = dm_dal.count_unread_for_user(resolved.user_id)
+    except Exception:
+        direct_unread_count = 0
+
+    notif_payload = {"unread_count": 0, "items": []}
+    try:
+        with db.begin_nested():
+            notif_dal = NotificationDAL(db)
+            recip_id = (
+                eff_cid
+                if resolved.role == "CUSTOMER"
+                else (eff_did if resolved.role == "DRIVER" else None)
+            )
+            items = notif_dal.list_for_recipient(resolved.role, recip_id, limit=30)
+            unread_n = notif_dal.count_unread(resolved.role, recip_id)
+            notif_payload = {
+                "unread_count": unread_n,
+                "items": [NotificationOut.model_validate(it).model_dump(mode="json") for it in items],
+            }
+    except Exception:
+        notif_payload = {"unread_count": 0, "items": []}
+
+    dashboard = None
+    if resolved.role == "ADMIN":
+        dashboard = ReportDAL(db).get_admin_dashboard_summary().model_dump(mode="json")
+
+    return {
+        "profile": profile_out,
+        "vehicles": sanitized_vehicles,
+        "contracts": sanitized_contracts,
+        "messages_summary": messages_summary,
+        "direct_unread_count": direct_unread_count,
+        "notifications": notif_payload,
+        "dashboard": dashboard,
+    }
+
+
 @router.get("/messages-summary")
 def get_messages_summary(
     principal: Principal = Depends(require_principal),
     db: Session = Depends(get_db),
 ):
-    contracts = ContractDAL(db).list_detailed()
-    allowed_ids = set()
-    for c in contracts:
-        if principal.role == "ADMIN":
-            allowed_ids.add(c.id)
-        elif principal.role == "CUSTOMER" and c.customer_id == principal.customer_id:
-            allowed_ids.add(c.id)
-        elif principal.role == "DRIVER" and c.vehicle and c.vehicle.driver_id == principal.driver_id:
-            allowed_ids.add(c.id)
-
-    msgs = ContractDAL(db).list_all_messages_ordered()
-    summary = {}
-    for m in msgs:
-        if m.contract_id not in allowed_ids:
-            continue
-        cid = str(m.contract_id)
-        if cid not in summary:
-            summary[cid] = {
-                "contract_id": m.contract_id,
-                "count": 0,
-                "last_message": "",
-                "last_sender_role": "",
-                "last_sender_name": "",
-                "last_at": None,
-            }
-        summary[cid]["count"] += 1
-        summary[cid]["last_message"] = m.message
-        summary[cid]["last_sender_role"] = m.sender_role
-        summary[cid]["last_sender_name"] = m.sender_name
-        summary[cid]["last_at"] = m.created_at.isoformat()
-    return summary
+    _, _, resolved, eff_cid, eff_did, drv_phone = _resolve_actor_scope(db, principal)
+    contract_dal = ContractDAL(db)
+    if resolved.role == "ADMIN":
+        return contract_dal.get_messages_summary_map(None)
+    if resolved.role == "CUSTOMER":
+        ctrs = contract_dal.list_detailed(customer_id=eff_cid or -1, slim_media=True)
+    elif resolved.role == "DRIVER":
+        ctrs = contract_dal.list_detailed(
+            driver_id=eff_did or -1, driver_phone=drv_phone, slim_media=True
+        )
+    else:
+        ctrs = []
+    return contract_dal.get_messages_summary_map([c.id for c in ctrs])
 
 
 @router.get("", response_model=List[ContractOut])
@@ -136,17 +262,29 @@ def list_contracts(
     principal: Principal = Depends(require_principal),
     db: Session = Depends(get_db),
 ):
-    RentalService(db).expire_overdue_contracts()
-    rows = ContractDAL(db).list_detailed(status=status, vehicle_id=vehicle_id)
-    visible = []
-    for c in rows:
-        if principal.role == "ADMIN":
-            visible.append(c)
-        elif principal.role == "CUSTOMER" and c.customer_id == principal.customer_id:
-            visible.append(c)
-        elif principal.role == "DRIVER" and c.vehicle and c.vehicle.driver_id == principal.driver_id:
-            visible.append(c)
-    return [sanitize_contract_out(c, principal) for c in visible]
+    _throttled_expire_overdue(db)
+    _, _, resolved, eff_cid, eff_did, drv_phone = _resolve_actor_scope(db, principal)
+    contract_dal = ContractDAL(db)
+    if resolved.role == "ADMIN":
+        visible = contract_dal.list_detailed(status=status, vehicle_id=vehicle_id, slim_media=True)
+    elif resolved.role == "CUSTOMER":
+        visible = contract_dal.list_detailed(
+            status=status,
+            vehicle_id=vehicle_id,
+            customer_id=eff_cid or -1,
+            slim_media=True,
+        )
+    elif resolved.role == "DRIVER":
+        visible = contract_dal.list_detailed(
+            status=status,
+            vehicle_id=vehicle_id,
+            driver_id=eff_did or -1,
+            driver_phone=drv_phone,
+            slim_media=True,
+        )
+    else:
+        visible = []
+    return [sanitize_contract_out(c, resolved) for c in visible]
 
 
 @router.get("/calendar", response_model=List[ContractOut])

@@ -3,31 +3,48 @@ import { Bell, CheckCheck } from "lucide-react";
 import { api } from "../api/client";
 import { formatDateTime } from "../utils/format";
 
-export default function NotificationBell({ role, recipientId, onInboxLoaded }) {
+export default function NotificationBell({
+  role,
+  recipientId,
+  externalInbox = null,
+  onInboxLoaded,
+}) {
   const [open, setOpen] = useState(false);
-  const [inbox, setInbox] = useState({ unread_count: 0, items: [] });
+  const [inbox, setInbox] = useState(
+    () => externalInbox || { unread_count: 0, items: [] }
+  );
+
+  useEffect(() => {
+    if (externalInbox && Array.isArray(externalInbox.items)) {
+      setInbox(externalInbox);
+      onInboxLoaded?.(externalInbox.items);
+    }
+  }, [externalInbox, onInboxLoaded]);
 
   const loadInbox = useCallback(async () => {
     if (!role) return;
     if ((role === "CUSTOMER" || role === "DRIVER") && !recipientId) return;
     try {
       const data = await api.getNotifications(role, recipientId);
-      setInbox(data);
-      onInboxLoaded?.(data);
+      if (data && Array.isArray(data.items)) {
+        setInbox(data);
+        onInboxLoaded?.(data.items);
+      }
     } catch {
-      // ignore transient errors
+      // Giữ nguyên danh sách thông báo đang hiển thị
     }
   }, [role, recipientId, onInboxLoaded]);
 
   useEffect(() => {
+    if (externalInbox !== null) return undefined;
     loadInbox();
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") {
         loadInbox();
       }
-    }, 12000);
+    }, 15000);
     return () => clearInterval(timer);
-  }, [loadInbox]);
+  }, [externalInbox, loadInbox]);
 
   const handleToggle = async () => {
     const next = !open;

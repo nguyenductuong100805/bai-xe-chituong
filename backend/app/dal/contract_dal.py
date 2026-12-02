@@ -2,7 +2,8 @@ from datetime import date, datetime, timedelta
 from typing import Dict, List, Optional
 
 from sqlalchemy import and_, func, or_, select
-from sqlalchemy.orm import Session, joinedload, selectinload
+from sqlalchemy.orm import Session, defer, joinedload, selectinload
+from sqlalchemy.orm.attributes import set_committed_value
 
 from app.dal.base_dal import BaseDAL
 from app.models.entities import (
@@ -56,27 +57,65 @@ class ContractDAL(BaseDAL[RentalContract]):
         self,
         status: Optional[ContractStatus] = None,
         vehicle_id: Optional[int] = None,
+        customer_id: Optional[int] = None,
+        driver_id: Optional[int] = None,
+        driver_phone: Optional[str] = None,
+        slim_media: bool = False,
     ) -> List[RentalContract]:
-        stmt = (
-            select(RentalContract)
-            .options(
-                joinedload(RentalContract.vehicle),
-                joinedload(RentalContract.customer),
-                selectinload(RentalContract.state_logs),
-                selectinload(RentalContract.extensions),
-                selectinload(RentalContract.reviews),
-                selectinload(RentalContract.incidents),
+        veh_opt = joinedload(RentalContract.vehicle)
+        cust_opt = joinedload(RentalContract.customer)
+        if slim_media:
+            veh_opt = (
+                veh_opt.defer(Vehicle.gallery_images)
+                .defer(Vehicle.walkaround_video_url)
+                .selectinload(Vehicle.driver)
+                .defer(DriverProfile.license_image_url)
+                .defer(DriverProfile.payment_qr_url)
             )
+            cust_opt = cust_opt.defer(Customer.license_front_url).defer(Customer.license_back_url)
+
+        stmt = select(RentalContract).options(
+            veh_opt,
+            cust_opt,
+            selectinload(RentalContract.state_logs),
+            selectinload(RentalContract.extensions),
+            selectinload(RentalContract.reviews),
+            selectinload(RentalContract.incidents),
         )
         conditions = []
         if status is not None:
             conditions.append(RentalContract.status == status)
         if vehicle_id is not None:
             conditions.append(RentalContract.vehicle_id == vehicle_id)
+        if customer_id is not None:
+            conditions.append(RentalContract.customer_id == customer_id)
+        if driver_id is not None or (driver_phone and driver_phone.strip()):
+            owner_clauses = []
+            if driver_id is not None:
+                owner_clauses.append(Vehicle.driver_id == driver_id)
+            if driver_phone and driver_phone.strip():
+                owner_clauses.append(
+                    and_(
+                        Vehicle.driver_id.is_(None),
+                        Vehicle.driver_phone == driver_phone.strip(),
+                    )
+                )
+            owned_veh_subq = select(Vehicle.id).where(or_(*owner_clauses)).scalar_subquery()
+            conditions.append(RentalContract.vehicle_id.in_(owned_veh_subq))
+
         if conditions:
             stmt = stmt.where(and_(*conditions))
         stmt = stmt.order_by(RentalContract.id.desc())
-        return list(self.db.execute(stmt).scalars().all())
+        rows = list(self.db.execute(stmt).scalars().all())
+        if slim_media:
+            for c in rows:
+                if c.vehicle is not None:
+                    set_committed_value(c.vehicle, "gallery_images", None)
+                    set_committed_value(c.vehicle, "walkaround_video_url", None)
+                if c.customer is not None:
+                    set_committed_value(c.customer, "license_front_url", None)
+                    set_committed_value(c.customer, "license_back_url", None)
+        return rows
 
     @staticmethod
     def _overlap_time_clause(start_dt: datetime, end_dt: datetime):
@@ -512,6 +551,36 @@ class ContractDAL(BaseDAL[RentalContract]):
     def list_all_messages_ordered(self) -> List[ContractMessage]:
         stmt = select(ContractMessage).order_by(ContractMessage.created_at.asc())
         return list(self.db.execute(stmt).scalars().all())
+
+    def get_messages_summary_map(
+        self, contract_ids: Optional[List[int]] = None
+    ) -> Dict[str, dict]:
+        if contract_ids is not None and len(contract_ids) == 0:
+            return {}
+        stmt = select(ContractMessage).order_by(ContractMessage.created_at.asc(), ContractMessage.id.asc())
+        if contract_ids is not None:
+            stmt = stmt.where(ContractMessage.contract_id.in_(contract_ids))
+        msgs = self.db.execute(stmt).scalars().all()
+        summary: Dict[str, dict] = {}
+        for m in msgs:
+            cid = str(m.contract_id)
+            entry = summary.get(cid)
+            if entry is None:
+                entry = {
+                    "contract_id": m.contract_id,
+                    "count": 0,
+                    "last_message": "",
+                    "last_sender_role": "",
+                    "last_sender_name": "",
+                    "last_at": None,
+                }
+                summary[cid] = entry
+            entry["count"] += 1
+            entry["last_message"] = m.message
+            entry["last_sender_role"] = m.sender_role
+            entry["last_sender_name"] = m.sender_name
+            entry["last_at"] = m.created_at.isoformat()
+        return summary
 
     def add_message(self, msg: ContractMessage) -> ContractMessage:
         self.db.add(msg)

@@ -86,7 +86,7 @@ def ensure_admin_account(db: Session) -> None:
                     full_name=ADMIN_FULL_NAME,
                 )
             )
-    elif not verify_password(ADMIN_PASSWORD, existing.password_hash):
+    elif not os.environ.get("VERCEL") and not verify_password(ADMIN_PASSWORD, existing.password_hash):
         with transaction_scope(db):
             existing.password_hash = hash_password(ADMIN_PASSWORD)
             dal.update(existing)

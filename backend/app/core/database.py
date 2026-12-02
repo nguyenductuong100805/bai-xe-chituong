@@ -22,11 +22,15 @@ _is_sqlite = DATABASE_URL.startswith("sqlite")
 _engine_kwargs = {"echo": False}
 if _is_sqlite:
     _engine_kwargs["connect_args"] = {"check_same_thread": False, "timeout": 10}
+elif os.environ.get("VERCEL"):
+    # Trên Vercel Serverless + Supabase Pooler: dùng NullPool để giải phóng kết nối ngay sau mỗi request,
+    # chống triệt để lỗi nghẽn MaxClientsInSessionMode làm rớt request khi nhiều tab/người dùng truy cập.
+    _engine_kwargs["poolclass"] = NullPool
+    _engine_kwargs["connect_args"] = {"connect_timeout": 8}
 else:
-    # Tối ưu tốc độ phản hồi trên Vercel + Supabase PostgreSQL: tái sử dụng kết nối ấm thay vì mở SSL mới mỗi request
     _engine_kwargs["pool_pre_ping"] = True
-    _engine_kwargs["pool_size"] = 2 if os.environ.get("VERCEL") else 5
-    _engine_kwargs["max_overflow"] = 3 if os.environ.get("VERCEL") else 10
+    _engine_kwargs["pool_size"] = 5
+    _engine_kwargs["max_overflow"] = 10
     _engine_kwargs["pool_recycle"] = 180
     _engine_kwargs["connect_args"] = {"connect_timeout": 8}
 

@@ -126,6 +126,7 @@ def list_vehicles(
         instant_book=instant_book,
         max_price=max_price,
         sort_by=sort_by,
+        slim_media=True,
     )
     return [sanitize_vehicle_out(v, principal) for v in vehicles]
 
@@ -139,7 +140,9 @@ def find_available_vehicles(
     db: Session = Depends(get_db),
 ):
     RentalService(db).expire_overdue_contracts()
-    vehicles = VehicleDAL(db).find_available_in_date_range(start_date, end_date, rental_type)
+    vehicles = VehicleDAL(db).find_available_in_date_range(
+        start_date, end_date, rental_type, slim_media=True
+    )
     return [sanitize_vehicle_out(v, principal) for v in vehicles]
 
 

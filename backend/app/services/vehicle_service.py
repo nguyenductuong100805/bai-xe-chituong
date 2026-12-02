@@ -48,6 +48,7 @@ class VehicleService:
         instant_book: Optional[bool] = None,
         max_price: Optional[float] = None,
         sort_by: Optional[str] = None,
+        slim_media: bool = False,
     ) -> List[Vehicle]:
         return self.vehicle_dal.filter_vehicles(
             rental_type=rental_type,
@@ -65,6 +66,7 @@ class VehicleService:
             instant_book=instant_book,
             max_price=max_price,
             sort_by=sort_by,
+            slim_media=slim_media,
         )
 
     def get_vehicle_detail(self, vehicle_id: int) -> Vehicle:

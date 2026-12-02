@@ -962,3 +962,52 @@ def test_durable_kyc_upload_and_cross_table_avatar_sync(phase3_db):
         assert "FOR UPDATE OF vehicles" in compiled_pg_sql
         assert "LEFT OUTER JOIN" not in compiled_pg_sql
         assert "JOIN" not in compiled_pg_sql
+
+        # 5. Kiểm tra API hợp nhất /api/contracts/workspace-sync:
+        #    - Trả đầy đủ đơn đặt xe của Tài xế/Chủ xe trong 1 lần gọi duy nhất (không bao giờ mất đơn)
+        #    - Lược bỏ ảnh bộ sưu tập nặng ở danh sách chung để tăng tốc, nhưng xem chi tiết xe vẫn đủ 100% ảnh
+        from app.routers.contracts import workspace_sync
+        from app.routers.vehicles import get_vehicle_detail
+
+        car_with_gallery = VehicleService(db).create_vehicle(
+            VehicleCreate(
+                license_plate="51H-999.01",
+                brand="Mazda",
+                model="CX-5",
+                year=2025,
+                seats=5,
+                rental_type=RentalType.WITH_DRIVER,
+                driver_id=None,  # Mô phỏng xe cũ chỉ có driver_phone chưa gắn driver_id
+                driver_phone=drv_auth.driver.phone,
+                driver_name=drv_auth.full_name,
+                daily_rate=1_200_000,
+                monthly_rate=24_000_000,
+                image_url="https://example.com/cx5-main.jpg",
+                gallery_images=["https://example.com/cx5-1.jpg", "https://example.com/cx5-2.jpg"],
+            )
+        )
+        VehicleService(db).review_vehicle_listing(
+            car_with_gallery.id, VehicleListingReviewRequest(approve=True)
+        )
+        RentalService(db).create_contract_and_handover(
+            ContractCreateRequest(
+                vehicle_id=car_with_gallery.id,
+                customer_name=cust_auth.full_name,
+                customer_phone=cust_auth.customer.phone,
+                customer_id_card=cust_auth.customer.id_card,
+                rental_type=RentalType.WITH_DRIVER,
+                start_date=date(2026, 12, 24),
+                expected_end_date=date(2026, 12, 25),
+                require_owner_approval_first=True,
+            )
+        )
+
+        sync_drv = workspace_sync(principal=p_drv, db=db)
+        assert len(sync_drv["contracts"]) == 1  # Tự động gắn lại driver_id cho xe cũ và trả đủ đơn!
+        cx5_in_list = next(v for v in sync_drv["vehicles"] if v["id"] == car_with_gallery.id)
+        assert cx5_in_list["driver_id"] == drv_auth.driver.id
+        assert cx5_in_list["gallery_images"] == []  # Đã lược bỏ khỏi danh sách chung cho siêu nhẹ
+
+        db.expunge_all()  # Mô phỏng phiên HTTP mới khi người dùng bấm xem chi tiết xe
+        full_cx5 = get_vehicle_detail(vehicle_id=car_with_gallery.id, principal=p_cust, db=db)
+        assert len(full_cx5.gallery_images) == 2  # Vào chi tiết xe vẫn tải đủ 100% bộ ảnh!

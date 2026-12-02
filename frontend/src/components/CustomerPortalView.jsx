@@ -56,11 +56,28 @@ export default function CustomerPortalView({
   vehicles,
   contracts,
   messagesSummary = {},
+  directUnreadCount = 0,
+  notificationsInbox = null,
+  onDirectUnreadChange,
   onRefresh,
   onProfileUpdated,
   onLogout,
 }) {
-  const [tab, setTab] = useState("EXPLORE");
+  const [tab, setTabState] = useState(() => {
+    try {
+      return sessionStorage.getItem("chituong_customer_tab") || "EXPLORE";
+    } catch {
+      return "EXPLORE";
+    }
+  });
+  const setTab = (nextTab) => {
+    setTabState(nextTab);
+    try {
+      sessionStorage.setItem("chituong_customer_tab", nextTab);
+    } catch {
+      // ignore storage errors
+    }
+  };
   const [detailVehicleId, setDetailVehicleId] = useState(null);
   const [bookingTarget, setBookingTarget] = useState(null);
   const [handoverContract, setHandoverContract] = useState(null);
@@ -69,7 +86,7 @@ export default function CustomerPortalView({
   const [reviewContract, setReviewContract] = useState(null);
   const [incidentContract, setIncidentContract] = useState(null);
   const [detailContract, setDetailContract] = useState(null);
-  const [adminUnreadCount, setAdminUnreadCount] = useState(0);
+  const [adminUnreadCount, setAdminUnreadCount] = useState(directUnreadCount || 0);
   const [kycSignedLinks, setKycSignedLinks] = useState(null);
   const [uploadingDepositId, setUploadingDepositId] = useState(null);
   const [uploadingLicense, setUploadingLicense] = useState(false);
@@ -123,20 +140,9 @@ export default function CustomerPortalView({
     }
   }, [customer.avatar_url, auth?.avatar_url]);
 
-  // Tự động đồng bộ ngay trạng thái duyệt GPLX từ server khi chuyển tab hoặc đang chờ duyệt
   useEffect(() => {
-    syncFreshProfile();
-    api
-      .getDirectUnreadCount()
-      .then((r) => setAdminUnreadCount(r?.unread_count || 0))
-      .catch(() => {});
-  }, [tab, contracts.length]);
-
-  useEffect(() => {
-    if (customer.license_status !== "PENDING") return undefined;
-    const id = setInterval(syncFreshProfile, 12000);
-    return () => clearInterval(id);
-  }, [customer.license_status, auth?.user_id]);
+    setAdminUnreadCount(directUnreadCount || 0);
+  }, [directUnreadCount]);
 
   const publicVehicles = vehicles.filter(
     (v) => !v.listing_status || v.listing_status === "APPROVED"
@@ -512,10 +518,12 @@ export default function CustomerPortalView({
             <NotificationBell
               role="CUSTOMER"
               recipientId={customer.id}
+              externalInbox={notificationsInbox}
               onInboxLoaded={(items) => {
+                const list = Array.isArray(items) ? items : [];
                 if (
-                  customer.license_status === "PENDING" ||
-                  items.some((n) => n.category === "LICENSE" && !n.is_read)
+                  customer.license_status === "PENDING" &&
+                  list.some((n) => n.category === "LICENSE" && !n.is_read)
                 ) {
                   syncFreshProfile();
                 }
@@ -857,7 +865,10 @@ export default function CustomerPortalView({
             <DirectAdminChatView
               mode="USER"
               currentUser={auth}
-              onUnreadChanged={(cnt) => setAdminUnreadCount(cnt)}
+              onUnreadChanged={(cnt) => {
+                setAdminUnreadCount(cnt);
+                onDirectUnreadChange?.(cnt);
+              }}
             />
           )}
 

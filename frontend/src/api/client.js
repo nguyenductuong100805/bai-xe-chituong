@@ -332,6 +332,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  getWorkspaceSync: () => request("/contracts/workspace-sync"),
   getContracts: (status) =>
     request(`/contracts${status ? `?status=${status}` : ""}`),
   getCalendarContracts: (startDate, endDate) =>

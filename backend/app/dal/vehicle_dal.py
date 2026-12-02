@@ -2,11 +2,13 @@ from datetime import date, timedelta
 from typing import Dict, List, Optional
 
 from sqlalchemy import and_, func, or_, select
-from sqlalchemy.orm import Session, lazyload, selectinload
+from sqlalchemy.orm import Session, defer, lazyload, selectinload
+from sqlalchemy.orm.attributes import set_committed_value
 
 from app.dal.base_dal import BaseDAL
 from app.models.entities import (
     CarCalendar,
+    DriverProfile,
     MaintenanceRecord,
     RentalContract,
     Review,
@@ -43,12 +45,30 @@ class VehicleDAL(BaseDAL[Vehicle]):
         stmt = select(Vehicle).where(Vehicle.license_plate == license_plate)
         return self.db.execute(stmt).scalar_one_or_none()
 
-    def list_all_ordered(self, public_only: bool = False) -> List[Vehicle]:
+    @staticmethod
+    def _apply_slim_media_options(stmt):
+        return stmt.options(
+            defer(Vehicle.gallery_images),
+            defer(Vehicle.walkaround_video_url),
+            selectinload(Vehicle.driver).defer(DriverProfile.license_image_url).defer(DriverProfile.payment_qr_url),
+        )
+
+    @staticmethod
+    def _finalize_slim_vehicles(rows: List[Vehicle]) -> List[Vehicle]:
+        for v in rows:
+            set_committed_value(v, "gallery_images", None)
+            set_committed_value(v, "walkaround_video_url", None)
+        return rows
+
+    def list_all_ordered(self, public_only: bool = False, slim_media: bool = False) -> List[Vehicle]:
         stmt = select(Vehicle)
+        if slim_media:
+            stmt = self._apply_slim_media_options(stmt)
         if public_only:
             stmt = stmt.where(Vehicle.listing_status == ListingStatus.APPROVED)
         stmt = stmt.order_by(Vehicle.id.asc())
-        return list(self.db.execute(stmt).scalars().all())
+        rows = list(self.db.execute(stmt).scalars().all())
+        return self._finalize_slim_vehicles(rows) if slim_media else rows
 
     def list_by_driver_id(self, driver_id: int) -> List[Vehicle]:
         stmt = select(Vehicle).where(Vehicle.driver_id == driver_id).order_by(Vehicle.id.desc())
@@ -84,8 +104,11 @@ class VehicleDAL(BaseDAL[Vehicle]):
         instant_book: Optional[bool] = None,
         max_price: Optional[float] = None,
         sort_by: Optional[str] = None,
+        slim_media: bool = False,
     ) -> List[Vehicle]:
         stmt = select(Vehicle)
+        if slim_media:
+            stmt = self._apply_slim_media_options(stmt)
         conditions = []
         if public_only:
             conditions.append(Vehicle.listing_status == ListingStatus.APPROVED)
@@ -138,13 +161,15 @@ class VehicleDAL(BaseDAL[Vehicle]):
         else:
             stmt = stmt.order_by(Vehicle.id.asc())
 
-        return list(self.db.execute(stmt).scalars().all())
+        rows = list(self.db.execute(stmt).scalars().all())
+        return self._finalize_slim_vehicles(rows) if slim_media else rows
 
     def find_available_in_date_range(
         self,
         start_date: date,
         end_date: date,
         rental_type: Optional[RentalType] = None,
+        slim_media: bool = False,
     ) -> List[Vehicle]:
         overlapping_contracts = (
             select(RentalContract.vehicle_id)
@@ -164,7 +189,10 @@ class VehicleDAL(BaseDAL[Vehicle]):
             )
             .scalar_subquery()
         )
-        stmt = select(Vehicle).where(
+        stmt = select(Vehicle)
+        if slim_media:
+            stmt = self._apply_slim_media_options(stmt)
+        stmt = stmt.where(
             Vehicle.listing_status == ListingStatus.APPROVED,
             Vehicle.status == VehicleStatus.AVAILABLE,
             Vehicle.id.not_in(overlapping_contracts),
@@ -173,7 +201,8 @@ class VehicleDAL(BaseDAL[Vehicle]):
         if rental_type is not None:
             stmt = stmt.where(Vehicle.rental_type == rental_type)
         stmt = stmt.order_by(Vehicle.daily_rate.asc())
-        return list(self.db.execute(stmt).scalars().all())
+        rows = list(self.db.execute(stmt).scalars().all())
+        return self._finalize_slim_vehicles(rows) if slim_media else rows
 
     def get_status_summary(self) -> Dict[str, int]:
         stmt = select(Vehicle.status, func.count(Vehicle.id)).group_by(Vehicle.status)

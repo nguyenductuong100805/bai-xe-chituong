@@ -88,11 +88,28 @@ export default function DriverPortalView({
   vehicles,
   contracts = [],
   messagesSummary = {},
+  directUnreadCount = 0,
+  notificationsInbox = null,
+  onDirectUnreadChange,
   onRefresh,
   onProfileUpdated,
   onLogout,
 }) {
-  const [tab, setTab] = useState("REGISTER_VEHICLE"); // REGISTER_VEHICLE | DRIVER_CONTRACTS | MY_VEHICLES | PROFILE
+  const [tab, setTabState] = useState(() => {
+    try {
+      return sessionStorage.getItem("chituong_driver_tab") || "DRIVER_CONTRACTS";
+    } catch {
+      return "DRIVER_CONTRACTS";
+    }
+  });
+  const setTab = (nextTab) => {
+    setTabState(nextTab);
+    try {
+      sessionStorage.setItem("chituong_driver_tab", nextTab);
+    } catch {
+      // ignore storage errors
+    }
+  };
   const driver = auth.driver || {};
   const [handoverContract, setHandoverContract] = useState(null);
   const [chatContract, setChatContract] = useState(null);
@@ -102,7 +119,7 @@ export default function DriverPortalView({
   const [incidentContract, setIncidentContract] = useState(null);
   const [detailContract, setDetailContract] = useState(null);
   const [customerKycPreview, setCustomerKycPreview] = useState(null);
-  const [adminUnreadCount, setAdminUnreadCount] = useState(0);
+  const [adminUnreadCount, setAdminUnreadCount] = useState(directUnreadCount || 0);
 
   const [profileForm, setProfileForm] = useState({
     full_name: driver.full_name || auth.full_name || "",
@@ -132,11 +149,8 @@ export default function DriverPortalView({
   }, [driver.avatar_url, auth?.avatar_url]);
 
   useEffect(() => {
-    api
-      .getDirectUnreadCount()
-      .then((r) => setAdminUnreadCount(r?.unread_count || 0))
-      .catch(() => {});
-  }, [tab, contracts.length]);
+    setAdminUnreadCount(directUnreadCount || 0);
+  }, [directUnreadCount]);
 
   const [vehicleForm, setVehicleForm] = useState({
     brand: "",
@@ -190,7 +204,13 @@ export default function DriverPortalView({
     (v) => v.driver_id === driver.id || (driver.phone && v.driver_phone?.trim() === driver.phone.trim())
   );
   const myVehicleIds = new Set(myVehicles.map((v) => v.id));
-  const driverContracts = contracts.filter((c) => myVehicleIds.has(c.vehicle_id));
+  const driverContracts = contracts.filter(
+    (c) =>
+      !driver.id ||
+      c.vehicle?.driver_id === driver.id ||
+      myVehicleIds.has(c.vehicle_id) ||
+      (driver.phone && c.vehicle?.driver_phone?.trim() === driver.phone.trim())
+  );
   const unreadCount = driverContracts.filter((c) => {
     const s = messagesSummary[String(c.id)];
     return s && s.count > 0 && s.last_sender_role !== "DRIVER";
@@ -689,7 +709,11 @@ export default function DriverPortalView({
           </div>
 
           <div className="flex items-center gap-2">
-            <NotificationBell role="DRIVER" recipientId={driver.id} />
+            <NotificationBell
+              role="DRIVER"
+              recipientId={driver.id}
+              externalInbox={notificationsInbox}
+            />
             <button
               onClick={onLogout}
               className="flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 lg:hidden"
@@ -1527,7 +1551,10 @@ export default function DriverPortalView({
             <DirectAdminChatView
               mode="USER"
               currentUser={auth}
-              onUnreadChanged={(cnt) => setAdminUnreadCount(cnt)}
+              onUnreadChanged={(cnt) => {
+                setAdminUnreadCount(cnt);
+                onDirectUnreadChange?.(cnt);
+              }}
             />
           )}
 
