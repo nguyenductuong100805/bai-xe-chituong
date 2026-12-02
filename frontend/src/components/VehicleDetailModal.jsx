@@ -17,6 +17,16 @@ import { RENTAL_TYPE_LABEL, STATUS_META, formatVND } from "../utils/format";
 
 export default function VehicleDetailModal({ vehicleId, onClose, onBook }) {
   const [detail, setDetail] = useState(null);
+  const [schedule, setSchedule] = useState([]);
+  const [waitlist, setWaitlist] = useState([]);
+  const [waitForm, setWaitForm] = useState({
+    customer_name: "",
+    customer_phone: "",
+    desired_start_datetime: "",
+    desired_end_datetime: "",
+    note: "",
+  });
+  const [waitMsg, setWaitMsg] = useState("");
   const [loading, setLoading] = useState(true);
   const [reviewForm, setReviewForm] = useState({
     author_name: "",
@@ -28,10 +38,35 @@ export default function VehicleDetailModal({ vehicleId, onClose, onBook }) {
   const loadDetail = async () => {
     setLoading(true);
     try {
-      const data = await api.getVehicleDetail(vehicleId);
+      const [data, sched, wl] = await Promise.all([
+        api.getVehicleDetail(vehicleId),
+        api.getVehicleSchedule(vehicleId).catch(() => []),
+        api.getVehicleWaitlist(vehicleId).catch(() => []),
+      ]);
       setDetail(data);
+      setSchedule(sched);
+      setWaitlist(wl);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleJoinWaitlist = async (e) => {
+    e.preventDefault();
+    setWaitMsg("");
+    try {
+      await api.joinVehicleWaitlist(vehicleId, waitForm);
+      setWaitMsg("Đã đăng ký vào Hàng chờ thành công! Bạn sẽ được ưu tiên khi xe trống hoặc khách trước hủy.");
+      setWaitForm({
+        customer_name: "",
+        customer_phone: "",
+        desired_start_datetime: "",
+        desired_end_datetime: "",
+        note: "",
+      });
+      loadDetail();
+    } catch (err) {
+      setWaitMsg(err.message);
     }
   };
 
@@ -348,13 +383,88 @@ export default function VehicleDetailModal({ vehicleId, onClose, onBook }) {
               </div>
 
               <button
-                disabled={detail.status !== "AVAILABLE"}
+                disabled={detail.status === "MAINTENANCE"}
                 onClick={() => onBook(detail)}
                 className="mt-5 w-full rounded-xl bg-emerald-600 py-3 text-sm font-bold text-white shadow-sm hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-300"
               >
-                {detail.status === "AVAILABLE" ? "CHỌN THUÊ XE NÀY" : `Xe đang ${meta.label}`}
+                {detail.status === "MAINTENANCE"
+                  ? "Xe đang bảo trì"
+                  : schedule.length > 0
+                  ? "ĐẶT LỊCH NỐI TIẾP"
+                  : "CHỌN THUÊ XE NÀY"}
               </button>
             </div>
+
+            {/* Hiển thị lịch đang thuê rõ ngày giờ & Hàng chờ cho khách sau */}
+            {schedule.length > 0 && (
+              <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-4 text-xs">
+                <div className="font-bold text-amber-900">
+                  Lịch xe đang giữ / đang thuê ({schedule.length}):
+                </div>
+                <div className="mt-2 space-y-1.5 text-amber-800">
+                  {schedule.map((s) => (
+                    <div key={s.contract_id} className="rounded-lg bg-white/80 p-2">
+                      <div className="font-semibold">
+                        {new Date(s.start_datetime).toLocaleString("vi-VN")} →{" "}
+                        {new Date(s.expected_end_datetime).toLocaleString("vi-VN")}
+                      </div>
+                      <div className="text-[11px] opacity-80">
+                        {s.status === "ACTIVE" ? "Đang chạy thực tế" : "Đã đặt cọc / Chờ nhận"}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <form onSubmit={handleJoinWaitlist} className="mt-3 space-y-2 border-t border-amber-200 pt-3">
+                  <div className="font-bold text-slate-800">
+                    Đăng ký Hàng chờ ({waitlist.length} người đang chờ):
+                  </div>
+                  {waitMsg && (
+                    <div className="rounded bg-emerald-100 p-2 text-[11px] font-semibold text-emerald-800">
+                      {waitMsg}
+                    </div>
+                  )}
+                  <input
+                    required
+                    placeholder="Tên của bạn *"
+                    className="w-full rounded-lg border border-amber-200 bg-white px-2.5 py-1.5"
+                    value={waitForm.customer_name}
+                    onChange={(e) => setWaitForm({ ...waitForm, customer_name: e.target.value })}
+                  />
+                  <input
+                    required
+                    placeholder="SĐT liên hệ *"
+                    className="w-full rounded-lg border border-amber-200 bg-white px-2.5 py-1.5"
+                    value={waitForm.customer_phone}
+                    onChange={(e) => setWaitForm({ ...waitForm, customer_phone: e.target.value })}
+                  />
+                  <input
+                    type="datetime-local"
+                    required
+                    className="w-full rounded-lg border border-amber-200 bg-white px-2.5 py-1.5"
+                    value={waitForm.desired_start_datetime}
+                    onChange={(e) =>
+                      setWaitForm({ ...waitForm, desired_start_datetime: e.target.value })
+                    }
+                  />
+                  <input
+                    type="datetime-local"
+                    required
+                    className="w-full rounded-lg border border-amber-200 bg-white px-2.5 py-1.5"
+                    value={waitForm.desired_end_datetime}
+                    onChange={(e) =>
+                      setWaitForm({ ...waitForm, desired_end_datetime: e.target.value })
+                    }
+                  />
+                  <button
+                    type="submit"
+                    className="w-full rounded-lg bg-amber-600 py-2 font-bold text-white hover:bg-amber-700"
+                  >
+                    Vào Hàng Chờ Xe Này
+                  </button>
+                </form>
+              </div>
+            )}
           </div>
         </div>
       </div>

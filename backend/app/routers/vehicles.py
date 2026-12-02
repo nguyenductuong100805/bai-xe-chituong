@@ -1,5 +1,5 @@
 import base64
-from datetime import date
+from datetime import date, datetime
 import os
 from pathlib import Path
 from typing import List, Optional
@@ -11,10 +11,12 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db, transaction_scope
+from app.dal.contract_dal import ContractDAL
 from app.dal.vehicle_dal import VehicleDAL
-from app.models.entities import Review
+from app.models.entities import DriverProfile, Review, VehicleWaitlist
 from app.models.enums import RentalType, VehicleStatus
 from app.schemas.schemas import (
+    DriverProfileOut,
     FinishMaintenanceRequest,
     MaintenanceRequest,
     ReviewCreate,
@@ -22,6 +24,9 @@ from app.schemas.schemas import (
     VehicleCreate,
     VehicleDetailOut,
     VehicleOut,
+    VehicleScheduleSlotOut,
+    WaitlistCreate,
+    WaitlistOut,
 )
 from app.services.vehicle_service import VehicleService
 
@@ -147,3 +152,58 @@ def finish_maintenance(
     db: Session = Depends(get_db),
 ):
     return VehicleService(db).finish_maintenance(vehicle_id, payload)
+
+
+@router.get("/{vehicle_id}/payment-info", response_model=Optional[DriverProfileOut])
+def get_vehicle_payment_info(vehicle_id: int, db: Session = Depends(get_db)):
+    vehicle = VehicleDAL(db).get_by_id(vehicle_id)
+    if not vehicle or not vehicle.driver_id:
+        return None
+    return db.get(DriverProfile, vehicle.driver_id)
+
+
+@router.get("/{vehicle_id}/schedule", response_model=List[VehicleScheduleSlotOut])
+def get_vehicle_schedule(vehicle_id: int, db: Session = Depends(get_db)):
+    contracts = ContractDAL(db).get_live_schedule_for_vehicle(vehicle_id)
+    result = []
+    for c in contracts:
+        s_dt = c.start_datetime or datetime.combine(c.start_date, datetime.min.time())
+        e_dt = c.expected_end_datetime or datetime.combine(c.expected_end_date, datetime.max.time().replace(microsecond=0))
+        result.append(
+            VehicleScheduleSlotOut(
+                contract_id=c.id,
+                contract_code=c.contract_code,
+                status=c.status,
+                start_datetime=s_dt,
+                expected_end_datetime=e_dt,
+                actual_handover_at=c.actual_handover_at,
+            )
+        )
+    return result
+
+
+@router.get("/{vehicle_id}/waitlist", response_model=List[WaitlistOut])
+def get_vehicle_waitlist(vehicle_id: int, db: Session = Depends(get_db)):
+    return ContractDAL(db).list_waitlist(vehicle_id)
+
+
+@router.post("/{vehicle_id}/waitlist", response_model=WaitlistOut, status_code=201)
+def join_vehicle_waitlist(
+    vehicle_id: int,
+    payload: WaitlistCreate,
+    db: Session = Depends(get_db),
+):
+    vehicle = VehicleDAL(db).get_by_id(vehicle_id)
+    if not vehicle:
+        raise HTTPException(status_code=404, detail="Không tìm thấy xe.")
+    with transaction_scope(db):
+        item = VehicleWaitlist(
+            vehicle_id=vehicle_id,
+            customer_name=payload.customer_name,
+            customer_phone=payload.customer_phone,
+            desired_start_datetime=payload.desired_start_datetime,
+            desired_end_datetime=payload.desired_end_datetime,
+            note=payload.note,
+            status="WAITING",
+        )
+        return ContractDAL(db).add_waitlist(item)

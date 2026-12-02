@@ -132,4 +132,35 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  confirmDeposit: (contractId) =>
+    request(`/contracts/${contractId}/confirm-deposit`, { method: "POST" }),
+  confirmHandover: (contractId, payload) =>
+    request(`/contracts/${contractId}/handover`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  cancelContract: (contractId, payload) =>
+    request(`/contracts/${contractId}/cancel`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  resolveNegotiation: (contractId, payload) =>
+    request(`/contracts/${contractId}/resolve-negotiation`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getContractMessages: (contractId) => request(`/contracts/${contractId}/messages`),
+  sendContractMessage: (contractId, payload) =>
+    request(`/contracts/${contractId}/messages`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getVehiclePaymentInfo: (vehicleId) => request(`/vehicles/${vehicleId}/payment-info`),
+  getVehicleSchedule: (vehicleId) => request(`/vehicles/${vehicleId}/schedule`),
+  getVehicleWaitlist: (vehicleId) => request(`/vehicles/${vehicleId}/waitlist`),
+  joinVehicleWaitlist: (vehicleId, payload) =>
+    request(`/vehicles/${vehicleId}/waitlist`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 };

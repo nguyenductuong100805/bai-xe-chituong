@@ -195,6 +195,10 @@ class DriverProfileOut(BaseModel):
     address: Optional[str] = None
     license_class: str
     license_image_url: Optional[str] = None
+    bank_name: Optional[str] = None
+    bank_account_number: Optional[str] = None
+    bank_account_name: Optional[str] = None
+    payment_qr_url: Optional[str] = None
 
 
 class LoginRequest(BaseModel):
@@ -227,6 +231,10 @@ class DriverRegisterRequest(BaseModel):
     address: Optional[str] = None
     license_class: str = "B2"
     license_image_url: Optional[str] = None
+    bank_name: Optional[str] = None
+    bank_account_number: Optional[str] = None
+    bank_account_name: Optional[str] = None
+    payment_qr_url: Optional[str] = None
 
 
 class ProfileUpdateRequest(BaseModel):
@@ -240,6 +248,10 @@ class ProfileUpdateRequest(BaseModel):
     emergency_contact: Optional[str] = None
     license_class: Optional[str] = None
     license_image_url: Optional[str] = None
+    bank_name: Optional[str] = None
+    bank_account_number: Optional[str] = None
+    bank_account_name: Optional[str] = None
+    payment_qr_url: Optional[str] = None
 
 
 class AuthResponse(BaseModel):
@@ -262,6 +274,8 @@ class ContractCreateRequest(BaseModel):
     pricing_mode: PricingMode = PricingMode.DAILY
     start_date: date
     expected_end_date: date
+    start_time: str = "08:00"
+    end_time: str = "20:00"
 
     include_insurance: bool = True
     delivery_address: Optional[str] = None
@@ -269,10 +283,84 @@ class ContractCreateRequest(BaseModel):
     promo_code: Optional[str] = None
     collateral_type: str = "MONEY"
     deposit_amount: float = Field(default=0.0, ge=0)
+    deposit_proof_image_url: Optional[str] = None
+    auto_handover: bool = False  # True nếu Admin giao xe trực tiếp ngay tại bãi
 
     handover_odometer: Optional[int] = Field(default=None, ge=0)
     handover_fuel_percent: int = Field(default=100, ge=0, le=100)
     handover_notes: Optional[str] = None
+
+
+class HandoverConfirmRequest(BaseModel):
+    actor_role: str  # CUSTOMER | DRIVER | ADMIN
+    handover_odometer: Optional[int] = Field(default=None, ge=0)
+    handover_fuel_percent: int = Field(default=100, ge=0, le=100)
+    handover_notes: Optional[str] = None
+    handover_photos: List[str] = Field(default_factory=list)
+
+
+class CancelContractRequest(BaseModel):
+    mode: str  # IMMEDIATE | NEGOTIATE
+    reason: str = Field(..., min_length=3)
+    sender_name: Optional[str] = None
+    proposed_refund_amount: Optional[float] = Field(default=None, ge=0)
+
+
+class ResolveNegotiationRequest(BaseModel):
+    accept: bool
+    refund_amount: float = Field(default=0.0, ge=0)
+    note: str = ""
+    actor_name: Optional[str] = None
+
+
+class ContractMessageCreate(BaseModel):
+    sender_role: str  # CUSTOMER | DRIVER | ADMIN
+    sender_name: str
+    message: str = Field(..., min_length=1)
+    proposed_refund_amount: Optional[float] = Field(default=None, ge=0)
+
+
+class ContractMessageOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    contract_id: int
+    sender_role: str
+    sender_name: str
+    message: str
+    proposed_refund_amount: Optional[float]
+    created_at: datetime
+
+
+class WaitlistCreate(BaseModel):
+    customer_name: str = Field(..., min_length=2)
+    customer_phone: str = Field(..., min_length=8)
+    desired_start_datetime: datetime
+    desired_end_datetime: datetime
+    note: Optional[str] = None
+
+
+class WaitlistOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    vehicle_id: int
+    customer_name: str
+    customer_phone: str
+    desired_start_datetime: datetime
+    desired_end_datetime: datetime
+    note: Optional[str]
+    status: str
+    created_at: datetime
+
+
+class VehicleScheduleSlotOut(BaseModel):
+    contract_id: int
+    contract_code: str
+    status: ContractStatus
+    start_datetime: datetime
+    expected_end_datetime: datetime
+    actual_handover_at: Optional[datetime] = None
 
 
 class ReturnVehicleRequest(BaseModel):
@@ -285,6 +373,7 @@ class ReturnVehicleRequest(BaseModel):
     need_maintenance: bool = False
     maintenance_description: Optional[str] = None
     return_notes: Optional[str] = None
+    return_photos: List[str] = Field(default_factory=list)
 
 
 class ContractOut(BaseModel):
@@ -298,7 +387,11 @@ class ContractOut(BaseModel):
     pricing_mode: PricingMode
     start_date: date
     expected_end_date: date
+    start_datetime: Optional[datetime] = None
+    expected_end_datetime: Optional[datetime] = None
     actual_return_date: Optional[date]
+    actual_handover_at: Optional[datetime] = None
+    actual_return_at: Optional[datetime] = None
     base_rental_fee: float
     driver_fee: float
     insurance_fee: float
@@ -309,12 +402,35 @@ class ContractOut(BaseModel):
     discount_amount: float
     collateral_type: str
     deposit_amount: float
+    deposit_proof_image_url: Optional[str] = None
+    deposit_confirmed: bool = False
     handover_odometer: int
     handover_fuel_percent: int
     handover_notes: Optional[str]
+    handover_photos: List[str] = Field(default_factory=list)
+    customer_handover_confirmed: bool = False
+    owner_handover_confirmed: bool = False
     return_odometer: Optional[int]
     return_fuel_percent: Optional[int]
     return_notes: Optional[str]
+    return_photos: List[str] = Field(default_factory=list)
+    cancel_mode: Optional[str] = None
+    cancel_reason: Optional[str] = None
+    refund_amount: float = 0.0
+    cancelled_at: Optional[datetime] = None
+
+    @field_validator("handover_photos", "return_photos", mode="before")
+    @classmethod
+    def parse_photo_list(cls, v):
+        if v is None:
+            return []
+        if isinstance(v, str):
+            try:
+                parsed = json.loads(v)
+                return parsed if isinstance(parsed, list) else []
+            except Exception:
+                return []
+        return v
     late_hours: int
     extra_km_charge: float
     late_fee_charge: float

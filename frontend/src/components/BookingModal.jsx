@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Car, FileText, ShieldCheck, Tag, Truck, User, X } from "lucide-react";
+import { Car, FileText, QrCode, ShieldCheck, Tag, Truck, Upload, User, X } from "lucide-react";
 import { api } from "../api/client";
 import { formatVND } from "../utils/format";
 
@@ -13,6 +13,8 @@ export default function BookingModal({
 }) {
   const todayStr = initialDate || new Date().toISOString().slice(0, 10);
   const [promos, setPromos] = useState([]);
+  const [driverPayment, setDriverPayment] = useState(null);
+  const [uploadingProof, setUploadingProof] = useState(false);
   const [form, setForm] = useState({
     customer_name: defaultCustomer?.full_name || "",
     customer_phone: defaultCustomer?.phone || "",
@@ -22,12 +24,15 @@ export default function BookingModal({
     pricing_mode: "DAILY",
     start_date: todayStr,
     expected_end_date: todayStr,
+    start_time: "08:00",
+    end_time: "20:00",
     include_insurance: true,
     delivery_address: "",
     delivery_distance_km: 0,
     promo_code: "",
     collateral_type: vehicle.no_collateral ? "NONE" : "MONEY",
     deposit_amount: vehicle.no_collateral ? 0 : 3000000,
+    deposit_proof_image_url: "",
     handover_odometer: vehicle.current_odometer,
     handover_fuel_percent: 100,
     handover_notes: "Xe sạch sẽ, đầy đủ giấy tờ",
@@ -37,7 +42,22 @@ export default function BookingModal({
 
   useEffect(() => {
     api.getPromos().then(setPromos).catch(() => {});
-  }, []);
+    api.getVehiclePaymentInfo(vehicle.id).then(setDriverPayment).catch(() => {});
+  }, [vehicle.id]);
+
+  const handleUploadDepositProof = async (file) => {
+    if (!file) return;
+    setUploadingProof(true);
+    setError("");
+    try {
+      const { url } = await api.uploadVehicleMedia(file);
+      setForm((prev) => ({ ...prev, deposit_proof_image_url: url }));
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setUploadingProof(false);
+    }
+  };
 
   const estimate = useMemo(() => {
     const s = new Date(form.start_date);
@@ -217,24 +237,42 @@ export default function BookingModal({
                 </select>
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-500">Ngày nhận xe</label>
-                <input
-                  type="date"
-                  required
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                  value={form.start_date}
-                  onChange={(e) => setForm({ ...form, start_date: e.target.value })}
-                />
+                <label className="mb-1 block text-xs font-medium text-slate-500">Ngày & giờ nhận xe</label>
+                <div className="flex gap-2">
+                  <input
+                    type="date"
+                    required
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                    value={form.start_date}
+                    onChange={(e) => setForm({ ...form, start_date: e.target.value })}
+                  />
+                  <input
+                    type="time"
+                    required
+                    className="w-28 rounded-xl border border-slate-200 px-2.5 py-2 text-sm"
+                    value={form.start_time}
+                    onChange={(e) => setForm({ ...form, start_time: e.target.value })}
+                  />
+                </div>
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-500">Ngày trả dự kiến</label>
-                <input
-                  type="date"
-                  required
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                  value={form.expected_end_date}
-                  onChange={(e) => setForm({ ...form, expected_end_date: e.target.value })}
-                />
+                <label className="mb-1 block text-xs font-medium text-slate-500">Ngày & giờ trả dự kiến</label>
+                <div className="flex gap-2">
+                  <input
+                    type="date"
+                    required
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                    value={form.expected_end_date}
+                    onChange={(e) => setForm({ ...form, expected_end_date: e.target.value })}
+                  />
+                  <input
+                    type="time"
+                    required
+                    className="w-28 rounded-xl border border-slate-200 px-2.5 py-2 text-sm"
+                    value={form.end_time}
+                    onChange={(e) => setForm({ ...form, end_time: e.target.value })}
+                  />
+                </div>
               </div>
             </div>
           </div>
@@ -400,6 +438,60 @@ export default function BookingModal({
               <span>{formatVND(estimate.total)}</span>
             </div>
           </div>
+
+          {/* Mã QR thanh toán cọc 30% của Tài xế/Chủ xe & Upload ảnh xác minh cọc */}
+          {isCustomerMode && (
+            <div className="space-y-3 rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4 text-xs">
+              <div className="flex items-center gap-2 font-bold text-emerald-900">
+                <QrCode className="h-4 w-4 text-emerald-700" />
+                Thanh toán cọc 30% ({formatVND(Math.round(estimate.total * 0.3))}) & Ảnh xác minh
+              </div>
+
+              {driverPayment && (driverPayment.bank_account_number || driverPayment.payment_qr_url) ? (
+                <div className="flex flex-wrap items-center gap-4 rounded-xl bg-white p-3">
+                  {driverPayment.payment_qr_url && (
+                    <img
+                      src={driverPayment.payment_qr_url}
+                      alt="Mã QR nhận cọc"
+                      className="h-28 w-28 rounded-lg border object-contain"
+                    />
+                  )}
+                  <div className="space-y-1 text-slate-700">
+                    <div>Ngân hàng: <strong>{driverPayment.bank_name || "Chưa cập nhật"}</strong></div>
+                    <div>Số tài khoản: <strong className="font-mono text-sm text-[#00236f]">{driverPayment.bank_account_number || "—"}</strong></div>
+                    <div>Chủ tài khoản: <strong>{driverPayment.bank_account_name || driverPayment.full_name}</strong></div>
+                    <div className="text-[11px] text-slate-500">
+                      Nội dung CK: DAT COC {vehicle.license_plate}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-slate-600">
+                  Tài xế/Chủ xe chưa cập nhật mã QR riêng — vui lòng chuyển khoản cọc theo hướng dẫn của nhà xe và tải ảnh biên lai bên dưới.
+                </p>
+              )}
+
+              <div>
+                <label className="mb-1 flex items-center gap-1.5 font-semibold text-slate-700">
+                  <Upload className="h-3.5 w-3.5" /> Ảnh xác minh đã chuyển khoản cọc *
+                  {uploadingProof && <span className="text-blue-600">(Đang tải...)</span>}
+                </label>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => handleUploadDepositProof(e.target.files?.[0])}
+                  className="w-full rounded-xl border border-dashed border-emerald-300 bg-white p-2 text-xs"
+                />
+                {form.deposit_proof_image_url && (
+                  <img
+                    src={form.deposit_proof_image_url}
+                    alt="Biên lai cọc"
+                    className="mt-2 h-28 rounded-xl border object-cover"
+                  />
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Tóm tắt Nội quy sàn cho Khách hàng */}
           {isCustomerMode && (

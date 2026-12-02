@@ -1,15 +1,21 @@
 import { useEffect, useState } from "react";
-import { CheckCircle2, Clock, FileText, Fuel, Gauge, Plus } from "lucide-react";
+import { CheckCircle2, Clock, FileText, Fuel, Gauge, MessageSquare, Plus } from "lucide-react";
 import { RENTAL_TYPE_LABEL, formatDate, formatVND } from "../utils/format";
+import ContractChatModal from "./ContractChatModal";
+import HandoverConfirmModal from "./HandoverConfirmModal";
+import LiveRentalTimer from "./LiveRentalTimer";
 
 export default function ContractsWorkspaceView({
   contracts,
+  onRefresh,
   onReturnCheckout,
   onOpenNewBooking,
 }) {
   const [filterType, setFilterType] = useState("");
   const [filterStatus, setFilterStatus] = useState("");
   const [selectedId, setSelectedId] = useState(null);
+  const [handoverContract, setHandoverContract] = useState(null);
+  const [chatContract, setChatContract] = useState(null);
 
   const filtered = contracts.filter((c) => {
     if (filterType && c.rental_type !== filterType) return false;
@@ -317,13 +323,78 @@ export default function ContractsWorkspaceView({
               </div>
 
               {selectedContract.status === "ACTIVE" && (
-                <button
-                  onClick={() => onReturnCheckout(selectedContract)}
-                  className="w-full rounded-xl bg-[#00236f] py-3 text-xs font-bold text-white shadow-sm hover:bg-[#1e3a8a]"
-                >
-                  Nghiệm thu & Chốt thanh toán trả xe
-                </button>
+                <LiveRentalTimer
+                  handoverAt={selectedContract.actual_handover_at}
+                  expectedEndAt={selectedContract.expected_end_datetime}
+                />
               )}
+
+              {selectedContract.deposit_proof_image_url && (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3 text-xs">
+                  <div className="mb-1.5 font-bold text-emerald-900">
+                    Ảnh xác minh chuyển khoản cọc ({selectedContract.deposit_confirmed ? "Đã xác nhận ✓" : "Chờ xác nhận"}):
+                  </div>
+                  <img
+                    src={selectedContract.deposit_proof_image_url}
+                    alt="Bill cọc"
+                    className="max-h-36 w-full rounded-lg border object-contain bg-white"
+                  />
+                </div>
+              )}
+
+              {selectedContract.handover_photos?.length > 0 && (
+                <div className="rounded-xl border border-slate-200 p-3 text-xs">
+                  <div className="mb-1.5 font-bold text-slate-800">
+                    Ảnh xác minh lúc nhận xe ({selectedContract.handover_photos.length}):
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {selectedContract.handover_photos.map((u, i) => (
+                      <img key={i} src={u} alt={`Nhận ${i + 1}`} className="h-14 w-full rounded border object-cover" />
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {selectedContract.return_photos?.length > 0 && (
+                <div className="rounded-xl border border-slate-200 p-3 text-xs">
+                  <div className="mb-1.5 font-bold text-slate-800">
+                    Ảnh xác minh lúc trả xe ({selectedContract.return_photos.length}):
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {selectedContract.return_photos.map((u, i) => (
+                      <img key={i} src={u} alt={`Trả ${i + 1}`} className="h-14 w-full rounded border object-cover" />
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-2">
+                <button
+                  onClick={() => setChatContract(selectedContract)}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                >
+                  <MessageSquare className="h-4 w-4 text-[#00236f]" /> Xem Chat / Phân xử tranh chấp
+                </button>
+
+                {(selectedContract.status === "PENDING_HANDOVER" ||
+                  selectedContract.status === "NEGOTIATING_CANCEL") && (
+                  <button
+                    onClick={() => setHandoverContract(selectedContract)}
+                    className="w-full rounded-xl bg-amber-600 py-2.5 text-xs font-bold text-white hover:bg-amber-700"
+                  >
+                    Xác nhận bàn giao xe (Admin)
+                  </button>
+                )}
+
+                {selectedContract.status === "ACTIVE" && (
+                  <button
+                    onClick={() => onReturnCheckout(selectedContract)}
+                    className="w-full rounded-xl bg-[#00236f] py-3 text-xs font-bold text-white shadow-sm hover:bg-[#1e3a8a]"
+                  >
+                    Nghiệm thu & Chốt thanh toán trả xe
+                  </button>
+                )}
+              </div>
             </div>
           ) : (
             <div className="py-12 text-center text-xs text-slate-400">
@@ -332,6 +403,28 @@ export default function ContractsWorkspaceView({
           )}
         </div>
       </div>
+
+      {handoverContract && (
+        <HandoverConfirmModal
+          contract={handoverContract}
+          actorRole="ADMIN"
+          onClose={() => setHandoverContract(null)}
+          onSuccess={() => {
+            setHandoverContract(null);
+            onRefresh?.();
+          }}
+        />
+      )}
+
+      {chatContract && (
+        <ContractChatModal
+          contract={chatContract}
+          actorRole="ADMIN"
+          actorName="Admin Nhà Xe Chí Tường"
+          onClose={() => setChatContract(null)}
+          onUpdated={onRefresh}
+        />
+      )}
     </div>
   );
 }

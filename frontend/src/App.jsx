@@ -117,6 +117,7 @@ export default function App() {
       <DriverPortalView
         auth={auth}
         vehicles={vehicles}
+        contracts={contracts}
         onRefresh={loadAll}
         onProfileUpdated={handleLoginSuccess}
         onLogout={handleLogout}
@@ -319,6 +320,7 @@ export default function App() {
           {activeTab === "CONTRACTS" && (
             <ContractsWorkspaceView
               contracts={contracts}
+              onRefresh={loadAll}
               onReturnCheckout={(c) => setCheckoutContract(c)}
               onOpenNewBooking={handleQuickNewBooking}
             />

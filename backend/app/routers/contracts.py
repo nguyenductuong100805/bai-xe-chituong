@@ -11,11 +11,16 @@ from app.dal.vehicle_dal import VehicleDAL
 from app.models.entities import PromoCode
 from app.models.enums import ContractStatus
 from app.schemas.schemas import (
+    CancelContractRequest,
     ContractCreateRequest,
+    ContractMessageCreate,
+    ContractMessageOut,
     ContractOut,
     DashboardSummary,
     ExtraFeePreview,
+    HandoverConfirmRequest,
     PromoCodeOut,
+    ResolveNegotiationRequest,
     ReturnVehicleRequest,
 )
 from app.services.rental_service import RentalService
@@ -87,3 +92,49 @@ def return_vehicle_and_checkout(
     db: Session = Depends(get_db),
 ):
     return RentalService(db).return_vehicle_and_checkout(contract_id, payload)
+
+
+@router.post("/{contract_id}/confirm-deposit", response_model=ContractOut)
+def confirm_deposit(contract_id: int, db: Session = Depends(get_db)):
+    return RentalService(db).confirm_deposit(contract_id)
+
+
+@router.post("/{contract_id}/handover", response_model=ContractOut)
+def confirm_handover(
+    contract_id: int,
+    payload: HandoverConfirmRequest,
+    db: Session = Depends(get_db),
+):
+    return RentalService(db).confirm_handover(contract_id, payload)
+
+
+@router.post("/{contract_id}/cancel", response_model=ContractOut)
+def cancel_contract(
+    contract_id: int,
+    payload: CancelContractRequest,
+    db: Session = Depends(get_db),
+):
+    return RentalService(db).cancel_contract(contract_id, payload)
+
+
+@router.post("/{contract_id}/resolve-negotiation", response_model=ContractOut)
+def resolve_negotiation(
+    contract_id: int,
+    payload: ResolveNegotiationRequest,
+    db: Session = Depends(get_db),
+):
+    return RentalService(db).resolve_negotiation(contract_id, payload)
+
+
+@router.get("/{contract_id}/messages", response_model=List[ContractMessageOut])
+def list_contract_messages(contract_id: int, db: Session = Depends(get_db)):
+    return ContractDAL(db).list_messages(contract_id)
+
+
+@router.post("/{contract_id}/messages", response_model=ContractMessageOut, status_code=201)
+def send_contract_message(
+    contract_id: int,
+    payload: ContractMessageCreate,
+    db: Session = Depends(get_db),
+):
+    return RentalService(db).post_contract_message(contract_id, payload)

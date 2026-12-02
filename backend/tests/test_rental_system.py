@@ -87,6 +87,7 @@ def test_contract_handover_extra_fees_and_return_transaction(db_session):
             expected_end_date=end,
             deposit_amount=2000000,
             handover_fuel_percent=100,
+            auto_handover=True,
         )
     )
 

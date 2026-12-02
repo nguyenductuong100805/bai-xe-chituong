@@ -3,8 +3,10 @@ import {
   Camera,
   Car,
   CheckCircle2,
+  FileText,
   LogOut,
   PlusCircle,
+  QrCode,
   Save,
   Trash2,
   Upload,
@@ -12,7 +14,11 @@ import {
   Video,
 } from "lucide-react";
 import { api } from "../api/client";
-import { RENTAL_TYPE_LABEL, STATUS_META, formatVND } from "../utils/format";
+import { RENTAL_TYPE_LABEL, STATUS_META, formatDate, formatVND } from "../utils/format";
+import ContractChatModal from "./ContractChatModal";
+import HandoverConfirmModal from "./HandoverConfirmModal";
+import LiveRentalTimer from "./LiveRentalTimer";
+import ReturnCheckoutModal from "./ReturnCheckoutModal";
 
 const PHOTO_SLOTS = [
   "1. Mặt trước xe",
@@ -50,12 +56,16 @@ export function filterAndValidatePlate(raw) {
 export default function DriverPortalView({
   auth,
   vehicles,
+  contracts = [],
   onRefresh,
   onProfileUpdated,
   onLogout,
 }) {
-  const [tab, setTab] = useState("REGISTER_VEHICLE"); // REGISTER_VEHICLE | MY_VEHICLES | PROFILE
+  const [tab, setTab] = useState("REGISTER_VEHICLE"); // REGISTER_VEHICLE | DRIVER_CONTRACTS | MY_VEHICLES | PROFILE
   const driver = auth.driver || {};
+  const [handoverContract, setHandoverContract] = useState(null);
+  const [chatContract, setChatContract] = useState(null);
+  const [checkoutContract, setCheckoutContract] = useState(null);
 
   const [profileForm, setProfileForm] = useState({
     full_name: driver.full_name || auth.full_name || "",
@@ -66,6 +76,10 @@ export default function DriverPortalView({
     address: driver.address || "",
     license_class: driver.license_class || "B2",
     license_image_url: driver.license_image_url || "",
+    bank_name: driver.bank_name || "",
+    bank_account_number: driver.bank_account_number || "",
+    bank_account_name: driver.bank_account_name || "",
+    payment_qr_url: driver.payment_qr_url || "",
   });
   const [profileMsg, setProfileMsg] = useState("");
 
@@ -115,6 +129,19 @@ export default function DriverPortalView({
   const myVehicles = vehicles.filter(
     (v) => v.driver_id === driver.id || v.driver_phone === driver.phone
   );
+  const myVehicleIds = new Set(myVehicles.map((v) => v.id));
+  const driverContracts = contracts.filter((c) => myVehicleIds.has(c.vehicle_id));
+
+  const handleQrUpload = async (file) => {
+    if (!file) return;
+    const { url } = await api.uploadVehicleMedia(file);
+    setProfileForm((prev) => ({ ...prev, payment_qr_url: url }));
+  };
+
+  const handleConfirmDeposit = async (contractId) => {
+    await api.confirmDeposit(contractId);
+    onRefresh();
+  };
 
   const handleLicenseUpload = (e) => {
     const file = e.target.files?.[0];
@@ -259,6 +286,16 @@ export default function DriverPortalView({
             }`}
           >
             <PlusCircle className="h-4 w-4" /> Đăng ký xe mới
+          </button>
+          <button
+            onClick={() => setTab("DRIVER_CONTRACTS")}
+            className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-[13px] font-semibold ${
+              tab === "DRIVER_CONTRACTS"
+                ? "bg-[#00236f] text-white"
+                : "text-[#444651] hover:bg-[#f2f3ff]"
+            }`}
+          >
+            <FileText className="h-4 w-4" /> Đơn đặt & Giao nhận ({driverContracts.length})
           </button>
           <button
             onClick={() => setTab("MY_VEHICLES")}
@@ -788,6 +825,119 @@ export default function DriverPortalView({
             </div>
           )}
 
+          {tab === "DRIVER_CONTRACTS" && (
+            <div className="space-y-4">
+              <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs">
+                <h2 className="text-lg font-bold text-[#131b2e]">
+                  Đơn đặt xe, Xác nhận cọc & Giao nhận ({driverContracts.length})
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Kiểm tra bill chuyển khoản cọc của khách, xác nhận giao nhận tại chỗ và trả lời thương lượng hủy.
+                </p>
+              </div>
+
+              {driverContracts.length === 0 ? (
+                <div className="rounded-2xl border border-slate-200/80 bg-white p-6 text-sm text-slate-500">
+                  Chưa có đơn đặt nào cho xe của bạn.
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {driverContracts.map((c) => (
+                    <div
+                      key={c.id}
+                      className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-xs font-bold text-[#00236f]">
+                              {c.contract_code}
+                            </span>
+                            <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-slate-700">
+                              {c.status}
+                            </span>
+                          </div>
+                          <h3 className="mt-1 text-base font-bold text-slate-900">
+                            {c.vehicle?.brand} {c.vehicle?.model} ({c.vehicle?.license_plate})
+                          </h3>
+                          <p className="text-xs text-slate-600">
+                            Khách: <strong>{c.customer?.full_name}</strong> ({c.customer?.phone}) &bull;{" "}
+                            {formatDate(c.start_date)} → {formatDate(c.expected_end_date)} &bull; Cọc:{" "}
+                            <strong>{formatVND(c.deposit_amount)}</strong>
+                          </p>
+                        </div>
+
+                        {c.status === "ACTIVE" && (
+                          <LiveRentalTimer
+                            handoverAt={c.actual_handover_at}
+                            expectedEndAt={c.expected_end_datetime}
+                          />
+                        )}
+                      </div>
+
+                      {c.deposit_proof_image_url && (
+                        <div className="mt-3 flex items-center gap-3 rounded-xl bg-slate-50 p-3 text-xs">
+                          <img
+                            src={c.deposit_proof_image_url}
+                            alt="Bill cọc"
+                            className="h-16 w-16 rounded-lg border object-cover"
+                          />
+                          <div>
+                            <div className="font-semibold text-slate-800">
+                              Ảnh xác minh chuyển khoản cọc từ khách
+                            </div>
+                            <div className="text-slate-500">
+                              Trạng thái: {c.deposit_confirmed ? "Đã xác nhận nhận tiền ✓" : "Chờ tài xế xác nhận"}
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        {!c.deposit_confirmed && c.status !== "CANCELLED" && (
+                          <button
+                            onClick={() => handleConfirmDeposit(c.id)}
+                            className="rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+                          >
+                            Xác nhận đã nhận cọc
+                          </button>
+                        )}
+                        {(c.status === "PENDING_HANDOVER" || c.status === "NEGOTIATING_CANCEL") && (
+                          <>
+                            <button
+                              onClick={() => setHandoverContract(c)}
+                              className="rounded-xl bg-[#00236f] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#1e3a8a]"
+                            >
+                              {c.owner_handover_confirmed
+                                ? "Đã xác nhận giao xe ✓"
+                                : "Xác nhận giao xe tại chỗ (+ Ảnh)"}
+                            </button>
+                            <button
+                              onClick={() => setChatContract(c)}
+                              className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-800"
+                            >
+                              {c.status === "NEGOTIATING_CANCEL"
+                                ? "Xử lý thương lượng hủy cuốc!"
+                                : "Nhắn tin với khách"}
+                            </button>
+                          </>
+                        )}
+                        {c.status === "ACTIVE" && (
+                          <button
+                            onClick={() => setCheckoutContract(c)}
+                            className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+                          >
+                            Nghiệm thu & Trả xe (+ Ảnh)
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           {tab === "MY_VEHICLES" && (
             <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs">
               <h2 className="text-lg font-bold text-[#131b2e]">Danh sách xe bạn đã đăng ký</h2>
@@ -922,6 +1072,54 @@ export default function DriverPortalView({
                   )}
                 </div>
 
+                {/* Thông tin tài khoản & Mã QR nhận cọc 30% */}
+                <div className="sm:col-span-2 grid grid-cols-1 gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4 sm:grid-cols-2">
+                  <div className="sm:col-span-2 flex items-center gap-2 text-xs font-bold text-emerald-900">
+                    <QrCode className="h-4 w-4 text-emerald-700" />
+                    Thông tin thanh toán & Mã QR nhận cọc của Tài xế / Chủ xe
+                  </div>
+                  <input
+                    placeholder="Tên ngân hàng (VD: Vietcombank, MB, Techcombank)"
+                    className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                    value={profileForm.bank_name}
+                    onChange={(e) => setProfileForm({ ...profileForm, bank_name: e.target.value })}
+                  />
+                  <input
+                    placeholder="Số tài khoản ngân hàng"
+                    className="rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-sm"
+                    value={profileForm.bank_account_number}
+                    onChange={(e) =>
+                      setProfileForm({ ...profileForm, bank_account_number: e.target.value })
+                    }
+                  />
+                  <input
+                    placeholder="Tên chủ tài khoản"
+                    className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm sm:col-span-2"
+                    value={profileForm.bank_account_name}
+                    onChange={(e) =>
+                      setProfileForm({ ...profileForm, bank_account_name: e.target.value })
+                    }
+                  />
+                  <div className="sm:col-span-2">
+                    <label className="mb-1 block text-xs font-semibold text-slate-600">
+                      Upload ảnh Mã QR chuyển khoản ngân hàng
+                    </label>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => handleQrUpload(e.target.files?.[0])}
+                      className="w-full rounded-xl border border-dashed border-emerald-300 bg-white p-2 text-xs"
+                    />
+                    {profileForm.payment_qr_url && (
+                      <img
+                        src={profileForm.payment_qr_url}
+                        alt="Mã QR"
+                        className="mt-2 h-32 rounded-xl border bg-white object-contain"
+                      />
+                    )}
+                  </div>
+                </div>
+
                 <div className="sm:col-span-2 flex justify-end">
                   <button
                     type="submit"
@@ -935,6 +1133,39 @@ export default function DriverPortalView({
           )}
         </main>
       </div>
+
+      {handoverContract && (
+        <HandoverConfirmModal
+          contract={handoverContract}
+          actorRole="DRIVER"
+          onClose={() => setHandoverContract(null)}
+          onSuccess={() => {
+            setHandoverContract(null);
+            onRefresh();
+          }}
+        />
+      )}
+
+      {chatContract && (
+        <ContractChatModal
+          contract={chatContract}
+          actorRole="DRIVER"
+          actorName={profileForm.full_name}
+          onClose={() => setChatContract(null)}
+          onUpdated={onRefresh}
+        />
+      )}
+
+      {checkoutContract && (
+        <ReturnCheckoutModal
+          contract={checkoutContract}
+          onClose={() => setCheckoutContract(null)}
+          onSuccess={() => {
+            setCheckoutContract(null);
+            onRefresh();
+          }}
+        />
+      )}
     </div>
   );
 }

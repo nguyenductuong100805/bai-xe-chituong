@@ -139,6 +139,10 @@ def register_driver(payload: DriverRegisterRequest, db: Session = Depends(get_db
             address=payload.address,
             license_class=payload.license_class,
             license_image_url=payload.license_image_url,
+            bank_name=payload.bank_name,
+            bank_account_number=payload.bank_account_number,
+            bank_account_name=payload.bank_account_name,
+            payment_qr_url=payload.payment_qr_url,
         )
         db.add(driver)
         db.flush()
@@ -199,6 +203,14 @@ def update_profile(
                     d.license_class = payload.license_class
                 if payload.license_image_url is not None:
                     d.license_image_url = payload.license_image_url
+                if payload.bank_name is not None:
+                    d.bank_name = payload.bank_name
+                if payload.bank_account_number is not None:
+                    d.bank_account_number = payload.bank_account_number
+                if payload.bank_account_name is not None:
+                    d.bank_account_name = payload.bank_account_name
+                if payload.payment_qr_url is not None:
+                    d.payment_qr_url = payload.payment_qr_url
     return _build_auth_response(db, user)
 
 

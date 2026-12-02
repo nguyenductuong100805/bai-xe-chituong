@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Calculator, CheckCircle2, X } from "lucide-react";
+import { Calculator, Camera, CheckCircle2, Trash2, Upload, X } from "lucide-react";
 import { api } from "../api/client";
 import { formatDate, formatVND } from "../utils/format";
 
@@ -16,8 +16,23 @@ export default function ReturnCheckoutModal({ contract, onClose, onSuccess }) {
     return_notes: "Đã kiểm tra xe khi nhận lại",
   });
   const [preview, setPreview] = useState(null);
+  const [returnPhotos, setReturnPhotos] = useState([]);
+  const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+
+  const handleUploadReturnPhoto = async (file) => {
+    if (!file) return;
+    setUploading(true);
+    try {
+      const { url } = await api.uploadVehicleMedia(file);
+      setReturnPhotos((prev) => [...prev, url]);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setUploading(false);
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -57,6 +72,7 @@ export default function ReturnCheckoutModal({ contract, onClose, onSuccess }) {
         late_hours: Number(form.late_hours),
         damage_fee: Number(form.damage_fee),
         cleaning_fee: Number(form.cleaning_fee),
+        return_photos: returnPhotos,
       });
       onSuccess();
     } catch (err) {
@@ -179,6 +195,39 @@ export default function ReturnCheckoutModal({ contract, onClose, onSuccess }) {
             </div>
           </div>
 
+          {/* Ảnh xác nhận khi trả xe */}
+          <div>
+            <div className="mb-1.5 flex items-center justify-between text-xs font-semibold text-slate-700">
+              <span className="flex items-center gap-1.5">
+                <Camera className="h-4 w-4 text-emerald-600" /> Ảnh xác nhận tình trạng xe lúc trả ({returnPhotos.length})
+              </span>
+              {uploading && <span className="text-blue-600">Đang tải...</span>}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {returnPhotos.map((url, idx) => (
+                <div key={idx} className="relative">
+                  <img src={url} alt={`Trả xe ${idx + 1}`} className="h-16 w-20 rounded-xl border object-cover" />
+                  <button
+                    type="button"
+                    onClick={() => setReturnPhotos((prev) => prev.filter((_, i) => i !== idx))}
+                    className="absolute right-1 top-1 rounded-full bg-red-600 p-0.5 text-white"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                </div>
+              ))}
+              <label className="flex h-16 w-20 cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-slate-50 text-[10px] text-slate-500 hover:bg-slate-100">
+                <Upload className="mb-0.5 h-3.5 w-3.5" /> Thêm ảnh
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => handleUploadReturnPhoto(e.target.files?.[0])}
+                />
+              </label>
+            </div>
+          </div>
+
           {/* Chuyển trạng thái State Machine sau khi trả */}
           <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-3">
             <label className="flex cursor-pointer items-center gap-2 text-sm font-medium text-slate-800">
@@ -241,8 +290,12 @@ export default function ReturnCheckoutModal({ contract, onClose, onSuccess }) {
                 <span>- {formatVND(preview.deposit_amount)}</span>
               </div>
               <div className="flex justify-between border-t border-slate-300 pt-2 text-base font-bold text-emerald-700">
-                <span>Số tiền cần thu (hoặc hoàn lại) khi trả xe:</span>
-                <span>{formatVND(preview.amount_due_on_return)}</span>
+                <span>
+                  {preview.amount_due_on_return < 0
+                    ? "Hoàn lại tiền cọc thừa cho khách:"
+                    : "Số tiền cần thu khi trả xe:"}
+                </span>
+                <span>{formatVND(Math.abs(preview.amount_due_on_return))}</span>
               </div>
             </div>
           )}

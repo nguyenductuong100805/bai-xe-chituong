@@ -1,12 +1,18 @@
-from datetime import date
+from datetime import date, datetime
 from typing import Dict, List, Optional
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session, joinedload
 
 from app.dal.base_dal import BaseDAL
-from app.models.entities import Customer, RentalContract
+from app.models.entities import ContractMessage, Customer, RentalContract, VehicleWaitlist
 from app.models.enums import ContractStatus
+
+LIVE_STATUSES = [
+    ContractStatus.PENDING_HANDOVER,
+    ContractStatus.NEGOTIATING_CANCEL,
+    ContractStatus.ACTIVE,
+]
 
 
 class CustomerDAL(BaseDAL[Customer]):
@@ -20,8 +26,7 @@ class CustomerDAL(BaseDAL[Customer]):
 
 class ContractDAL(BaseDAL[RentalContract]):
     """
-    Data Access Layer cho RentalContract.
-    Hỗ trợ truy vấn giao thoa lịch đặt theo ngày/tháng và tổng hợp doanh thu.
+    Data Access Layer cho RentalContract, ContractMessage và VehicleWaitlist.
     """
 
     def __init__(self, db: Session):
@@ -57,27 +62,48 @@ class ContractDAL(BaseDAL[RentalContract]):
     def has_overlapping_active_contract(
         self,
         vehicle_id: int,
-        start_date: date,
-        end_date: date,
+        start_dt: datetime,
+        end_dt: datetime,
         exclude_contract_id: Optional[int] = None,
     ) -> bool:
         stmt = select(func.count(RentalContract.id)).where(
             RentalContract.vehicle_id == vehicle_id,
-            RentalContract.status == ContractStatus.ACTIVE,
-            RentalContract.start_date <= end_date,
-            RentalContract.expected_end_date >= start_date,
+            RentalContract.status.in_(LIVE_STATUSES),
+            or_(
+                and_(
+                    RentalContract.start_datetime.is_not(None),
+                    RentalContract.expected_end_datetime.is_not(None),
+                    RentalContract.start_datetime < end_dt,
+                    RentalContract.expected_end_datetime > start_dt,
+                ),
+                and_(
+                    RentalContract.start_datetime.is_(None),
+                    RentalContract.start_date <= end_dt.date(),
+                    RentalContract.expected_end_date >= start_dt.date(),
+                ),
+            ),
         )
         if exclude_contract_id is not None:
             stmt = stmt.where(RentalContract.id != exclude_contract_id)
         count = self.db.execute(stmt).scalar_one()
         return count > 0
 
+    def get_live_schedule_for_vehicle(self, vehicle_id: int) -> List[RentalContract]:
+        stmt = (
+            select(RentalContract)
+            .where(
+                RentalContract.vehicle_id == vehicle_id,
+                RentalContract.status.in_(LIVE_STATUSES),
+            )
+            .order_by(RentalContract.start_date.asc())
+        )
+        return list(self.db.execute(stmt).scalars().all())
+
     def get_contracts_overlapping_period(
         self,
         period_start: date,
         period_end: date,
     ) -> List[RentalContract]:
-        """Lấy toàn bộ hợp đồng (ACTIVE hoặc COMPLETED) giao thoa với khoảng lịch [period_start, period_end]."""
         stmt = (
             select(RentalContract)
             .options(joinedload(RentalContract.vehicle), joinedload(RentalContract.customer))
@@ -102,3 +128,50 @@ class ContractDAL(BaseDAL[RentalContract]):
             "total_revenue": float(total_revenue),
             "total_extra_fees": float(total_extra),
         }
+
+    def list_messages(self, contract_id: int) -> List[ContractMessage]:
+        stmt = (
+            select(ContractMessage)
+            .where(ContractMessage.contract_id == contract_id)
+            .order_by(ContractMessage.created_at.asc())
+        )
+        return list(self.db.execute(stmt).scalars().all())
+
+    def add_message(self, msg: ContractMessage) -> ContractMessage:
+        self.db.add(msg)
+        self.db.flush()
+        self.db.refresh(msg)
+        return msg
+
+    def list_waitlist(self, vehicle_id: int) -> List[VehicleWaitlist]:
+        stmt = (
+            select(VehicleWaitlist)
+            .where(
+                VehicleWaitlist.vehicle_id == vehicle_id,
+                VehicleWaitlist.status != "CANCELLED",
+            )
+            .order_by(VehicleWaitlist.created_at.asc())
+        )
+        return list(self.db.execute(stmt).scalars().all())
+
+    def add_waitlist(self, item: VehicleWaitlist) -> VehicleWaitlist:
+        self.db.add(item)
+        self.db.flush()
+        self.db.refresh(item)
+        return item
+
+    def notify_first_waitlist(self, vehicle_id: int) -> None:
+        stmt = (
+            select(VehicleWaitlist)
+            .where(
+                VehicleWaitlist.vehicle_id == vehicle_id,
+                VehicleWaitlist.status == "WAITING",
+            )
+            .order_by(VehicleWaitlist.created_at.asc())
+            .limit(1)
+        )
+        first = self.db.execute(stmt).scalar_one_or_none()
+        if first:
+            first.status = "NOTIFIED"
+            self.db.add(first)
+            self.db.flush()

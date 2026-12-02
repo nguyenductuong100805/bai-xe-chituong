@@ -1,4 +1,5 @@
-from datetime import date, datetime
+from datetime import date, datetime, time
+import json
 import math
 from typing import Tuple
 
@@ -10,6 +11,7 @@ from app.core.database import transaction_scope
 from app.dal.contract_dal import ContractDAL, CustomerDAL
 from app.dal.vehicle_dal import VehicleDAL
 from app.models.entities import (
+    ContractMessage,
     Customer,
     MaintenanceRecord,
     PromoCode,
@@ -17,10 +19,14 @@ from app.models.entities import (
     Vehicle,
     VehicleStateLog,
 )
-from app.models.enums import ContractStatus, PricingMode, RentalType
+from app.models.enums import ContractStatus, PricingMode, RentalType, VehicleStatus
 from app.schemas.schemas import (
+    CancelContractRequest,
     ContractCreateRequest,
+    ContractMessageCreate,
     ExtraFeePreview,
+    HandoverConfirmRequest,
+    ResolveNegotiationRequest,
     ReturnVehicleRequest,
 )
 from app.state_machine.vehicle_sm import (
@@ -30,6 +36,14 @@ from app.state_machine.vehicle_sm import (
 )
 
 FUEL_PENALTY_PER_10_PERCENT = 150000.0
+
+
+def _combine_date_time(d: date, hm: str) -> datetime:
+    try:
+        parts = hm.strip().split(":")
+        return datetime.combine(d, time(int(parts[0]), int(parts[1])))
+    except Exception:
+        return datetime.combine(d, time(8, 0))
 
 
 class RentalService:
@@ -101,6 +115,15 @@ class RentalService:
         damage_fee_charge = payload.damage_fee
         cleaning_fee_charge = payload.cleaning_fee
 
+        # Hỗ trợ tính tiền nếu trả xe SỚM hơn dự kiến
+        if payload.actual_return_date < contract.expected_end_date and contract.pricing_mode == PricingMode.DAILY:
+            unused_days = (contract.expected_end_date - payload.actual_return_date).days
+            actual_base = actual_days * vehicle.daily_rate
+            early_return_fee = unused_days * vehicle.daily_rate * 0.2  # phụ phí 20% số ngày chưa dùng
+            adjusted_base = actual_base + early_return_fee
+        else:
+            adjusted_base = contract.base_rental_fee
+
         total_extra_fee = (
             extra_km_charge
             + late_fee_charge
@@ -109,7 +132,7 @@ class RentalService:
             + cleaning_fee_charge
         )
         base_subtotal = (
-            contract.base_rental_fee
+            adjusted_base
             + contract.driver_fee
             + contract.insurance_fee
             + contract.delivery_fee
@@ -119,7 +142,7 @@ class RentalService:
         amount_due_on_return = total_amount - contract.deposit_amount
 
         return ExtraFeePreview(
-            rental_days=effective_days,
+            rental_days=actual_days if payload.actual_return_date < contract.expected_end_date else effective_days,
             extra_days_charge=extra_days_charge,
             driven_km=driven_km,
             allowed_km=allowed_km,
@@ -159,23 +182,28 @@ class RentalService:
                 detail="Ngày kết thúc dự kiến phải lớn hơn hoặc bằng ngày bắt đầu.",
             )
 
+        start_dt = _combine_date_time(payload.start_date, payload.start_time)
+        end_dt = _combine_date_time(payload.expected_end_date, payload.end_time)
+        if end_dt <= start_dt:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Thời điểm trả xe phải sau thời điểm nhận xe.",
+            )
+
         vehicle = self.vehicle_dal.get_by_id(payload.vehicle_id)
         if not vehicle:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy xe.")
 
-        try:
-            next_status = VehicleStateMachine.transition(
-                vehicle.status, VehicleTrigger.START_RENTAL
+        if vehicle.status == VehicleStatus.MAINTENANCE:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Xe đang bảo trì, không thể đặt thuê.",
             )
-        except InvalidStateTransitionError as exc:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
-        if self.contract_dal.has_overlapping_active_contract(
-            vehicle.id, payload.start_date, payload.expected_end_date
-        ):
+        if self.contract_dal.has_overlapping_active_contract(vehicle.id, start_dt, end_dt):
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail="Xe đã có hợp đồng thuê trùng trong khoảng ngày này.",
+                detail="Xe đã có người đặt/thuê trùng khoảng ngày giờ này. Bạn có thể chọn khung giờ nối tiếp hoặc đăng ký vào Hàng chờ.",
             )
 
         base_rental_fee, driver_fee, insurance_fee, delivery_fee, _ = self.calculate_base_fees(
@@ -191,6 +219,16 @@ class RentalService:
         subtotal = base_rental_fee + driver_fee + insurance_fee + delivery_fee
         promo_code, discount_amount = self._resolve_promo_discount(payload.promo_code, subtotal)
         total_amount = max(0.0, subtotal - discount_amount)
+        deposit_amount = payload.deposit_amount if payload.deposit_amount > 0 else round(total_amount * 0.3)
+
+        # Nếu Admin gọi auto_handover=True và xe đang AVAILABLE -> chuyển luôn ACTIVE + RENTED
+        if payload.auto_handover:
+            try:
+                next_vehicle_status = VehicleStateMachine.transition(
+                    vehicle.status, VehicleTrigger.START_RENTAL
+                )
+            except InvalidStateTransitionError as exc:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
         with transaction_scope(self.db):
             customer = self.customer_dal.get_by_phone(payload.customer_phone)
@@ -209,6 +247,7 @@ class RentalService:
                 else vehicle.current_odometer
             )
             code = f"HD-{datetime.now().strftime('%Y%m%d%H%M%S')}-{vehicle.id}"
+            now = datetime.now()
 
             contract = RentalContract(
                 contract_code=code,
@@ -218,6 +257,9 @@ class RentalService:
                 pricing_mode=payload.pricing_mode,
                 start_date=payload.start_date,
                 expected_end_date=payload.expected_end_date,
+                start_datetime=start_dt,
+                expected_end_datetime=end_dt,
+                actual_handover_at=now if payload.auto_handover else None,
                 base_rental_fee=base_rental_fee,
                 driver_fee=driver_fee,
                 insurance_fee=insurance_fee,
@@ -227,40 +269,203 @@ class RentalService:
                 promo_code=promo_code,
                 discount_amount=discount_amount,
                 collateral_type=payload.collateral_type,
-                deposit_amount=payload.deposit_amount,
+                deposit_amount=deposit_amount,
+                deposit_proof_image_url=payload.deposit_proof_image_url,
+                deposit_confirmed=bool(payload.auto_handover),
                 handover_odometer=handover_odo,
                 handover_fuel_percent=payload.handover_fuel_percent,
                 handover_notes=payload.handover_notes,
+                customer_handover_confirmed=bool(payload.auto_handover),
+                owner_handover_confirmed=bool(payload.auto_handover),
                 total_extra_fee=0.0,
                 total_amount=total_amount,
-                amount_due_on_return=total_amount - payload.deposit_amount,
-                status=ContractStatus.ACTIVE,
+                amount_due_on_return=total_amount - deposit_amount,
+                status=ContractStatus.ACTIVE if payload.auto_handover else ContractStatus.PENDING_HANDOVER,
             )
             self.contract_dal.create(contract)
 
-            prev_status = vehicle.status
-            vehicle.status = next_status
-            vehicle.current_odometer = handover_odo
-            self.vehicle_dal.update(vehicle)
-
-            self.vehicle_dal.add_state_log(
-                VehicleStateLog(
-                    vehicle_id=vehicle.id,
-                    from_status=prev_status,
-                    to_status=next_status,
-                    trigger=VehicleTrigger.START_RENTAL.value,
-                    note=f"Giao xe theo hợp đồng {code} ({customer.full_name})",
+            if payload.auto_handover:
+                prev_status = vehicle.status
+                vehicle.status = next_vehicle_status
+                vehicle.current_odometer = handover_odo
+                self.vehicle_dal.update(vehicle)
+                self.vehicle_dal.add_state_log(
+                    VehicleStateLog(
+                        vehicle_id=vehicle.id,
+                        from_status=prev_status,
+                        to_status=next_vehicle_status,
+                        trigger=VehicleTrigger.START_RENTAL.value,
+                        note=f"Giao xe ngay theo hợp đồng {code} ({customer.full_name})",
+                    )
                 )
-            )
 
         return self.contract_dal.get_detailed(contract.id)
+
+    def confirm_deposit(self, contract_id: int) -> RentalContract:
+        contract = self.contract_dal.get_detailed(contract_id)
+        if not contract:
+            raise HTTPException(status_code=404, detail="Không tìm thấy hợp đồng.")
+        with transaction_scope(self.db):
+            contract.deposit_confirmed = True
+            self.contract_dal.update(contract)
+        return self.contract_dal.get_detailed(contract.id)
+
+    def confirm_handover(self, contract_id: int, payload: HandoverConfirmRequest) -> RentalContract:
+        contract = self.contract_dal.get_detailed(contract_id)
+        if not contract:
+            raise HTTPException(status_code=404, detail="Không tìm thấy hợp đồng.")
+        if contract.status not in (ContractStatus.PENDING_HANDOVER, ContractStatus.NEGOTIATING_CANCEL):
+            raise HTTPException(status_code=400, detail="Hợp đồng không ở trạng thái chờ nhận xe.")
+
+        role = payload.actor_role.upper()
+        with transaction_scope(self.db):
+            if payload.handover_odometer is not None:
+                contract.handover_odometer = payload.handover_odometer
+            if payload.handover_fuel_percent is not None:
+                contract.handover_fuel_percent = payload.handover_fuel_percent
+            if payload.handover_notes:
+                contract.handover_notes = payload.handover_notes
+            if payload.handover_photos:
+                existing = []
+                if contract.handover_photos:
+                    try:
+                        existing = json.loads(contract.handover_photos)
+                    except Exception:
+                        existing = []
+                merged = existing + [p for p in payload.handover_photos if p not in existing]
+                contract.handover_photos = json.dumps(merged)
+
+            if role == "CUSTOMER":
+                contract.customer_handover_confirmed = True
+            elif role in ("DRIVER", "OWNER"):
+                contract.owner_handover_confirmed = True
+            elif role == "ADMIN":
+                contract.customer_handover_confirmed = True
+                contract.owner_handover_confirmed = True
+
+            # Khi 2 bên cùng xác nhận tại chỗ (hoặc Admin chốt) -> bắt đầu chạy đồng hồ & State Machine RENTED
+            if contract.customer_handover_confirmed and contract.owner_handover_confirmed:
+                vehicle = contract.vehicle
+                try:
+                    next_status = VehicleStateMachine.transition(
+                        vehicle.status, VehicleTrigger.START_RENTAL
+                    )
+                except InvalidStateTransitionError as exc:
+                    raise HTTPException(status_code=400, detail=str(exc))
+
+                contract.status = ContractStatus.ACTIVE
+                contract.actual_handover_at = datetime.now()
+                prev_status = vehicle.status
+                vehicle.status = next_status
+                vehicle.current_odometer = contract.handover_odometer
+                self.vehicle_dal.update(vehicle)
+
+                self.vehicle_dal.add_state_log(
+                    VehicleStateLog(
+                        vehicle_id=vehicle.id,
+                        from_status=prev_status,
+                        to_status=next_status,
+                        trigger=VehicleTrigger.START_RENTAL.value,
+                        note=f"2 bên xác nhận nhận xe tại chỗ — HĐ {contract.contract_code}",
+                    )
+                )
+
+            self.contract_dal.update(contract)
+        return self.contract_dal.get_detailed(contract.id)
+
+    def cancel_contract(self, contract_id: int, payload: CancelContractRequest) -> RentalContract:
+        contract = self.contract_dal.get_detailed(contract_id)
+        if not contract:
+            raise HTTPException(status_code=404, detail="Không tìm thấy hợp đồng.")
+        if contract.status not in (ContractStatus.PENDING_HANDOVER, ContractStatus.NEGOTIATING_CANCEL):
+            raise HTTPException(
+                status_code=400,
+                detail="Xe đã bàn giao và đang chạy, không thể hủy cuốc. Vui lòng thực hiện quy trình Trả xe & Quyết toán.",
+            )
+
+        mode = payload.mode.upper()
+        with transaction_scope(self.db):
+            if mode == "IMMEDIATE":
+                contract.status = ContractStatus.CANCELLED
+                contract.cancel_mode = "IMMEDIATE"
+                contract.cancel_reason = payload.reason
+                contract.refund_amount = 0.0  # Hủy ngay mất 100% cọc
+                contract.cancelled_at = datetime.now()
+                self.contract_dal.update(contract)
+                self.contract_dal.notify_first_waitlist(contract.vehicle_id)
+            elif mode == "NEGOTIATE":
+                contract.status = ContractStatus.NEGOTIATING_CANCEL
+                contract.cancel_mode = "NEGOTIATED"
+                contract.cancel_reason = payload.reason
+                self.contract_dal.update(contract)
+                self.contract_dal.add_message(
+                    ContractMessage(
+                        contract_id=contract.id,
+                        sender_role="CUSTOMER",
+                        sender_name=payload.sender_name or contract.customer.full_name,
+                        message=f"[Yêu cầu thương lượng hủy cuốc] Lý do: {payload.reason}",
+                        proposed_refund_amount=payload.proposed_refund_amount,
+                    )
+                )
+            else:
+                raise HTTPException(status_code=400, detail="Chế độ hủy phải là IMMEDIATE hoặc NEGOTIATE.")
+
+        return self.contract_dal.get_detailed(contract.id)
+
+    def resolve_negotiation(self, contract_id: int, payload: ResolveNegotiationRequest) -> RentalContract:
+        contract = self.contract_dal.get_detailed(contract_id)
+        if not contract:
+            raise HTTPException(status_code=404, detail="Không tìm thấy hợp đồng.")
+        if contract.status != ContractStatus.NEGOTIATING_CANCEL:
+            raise HTTPException(status_code=400, detail="Hợp đồng không ở trạng thái đang thương lượng hủy.")
+
+        with transaction_scope(self.db):
+            if payload.accept:
+                contract.status = ContractStatus.CANCELLED
+                contract.refund_amount = min(contract.deposit_amount, payload.refund_amount)
+                contract.cancelled_at = datetime.now()
+                self.contract_dal.notify_first_waitlist(contract.vehicle_id)
+                msg_text = (
+                    f"[Đã đồng ý hủy cuốc] Mức hoàn cọc chốt: {int(contract.refund_amount):,}đ. "
+                    f"{payload.note}"
+                )
+            else:
+                contract.status = ContractStatus.PENDING_HANDOVER
+                msg_text = f"[Từ chối hủy cuốc] {payload.note or 'Giữ nguyên lịch hẹn nhận xe.'}"
+
+            self.contract_dal.update(contract)
+            self.contract_dal.add_message(
+                ContractMessage(
+                    contract_id=contract.id,
+                    sender_role="DRIVER",
+                    sender_name=payload.actor_name or contract.vehicle.driver_name or "Chủ xe / Tài xế",
+                    message=msg_text,
+                    proposed_refund_amount=payload.refund_amount if payload.accept else None,
+                )
+            )
+        return self.contract_dal.get_detailed(contract.id)
+
+    def post_contract_message(self, contract_id: int, payload: ContractMessageCreate) -> ContractMessage:
+        contract = self.contract_dal.get_by_id(contract_id)
+        if not contract:
+            raise HTTPException(status_code=404, detail="Không tìm thấy hợp đồng.")
+        with transaction_scope(self.db):
+            return self.contract_dal.add_message(
+                ContractMessage(
+                    contract_id=contract_id,
+                    sender_role=payload.sender_role.upper(),
+                    sender_name=payload.sender_name,
+                    message=payload.message,
+                    proposed_refund_amount=payload.proposed_refund_amount,
+                )
+            )
 
     def preview_return_fees(self, contract_id: int, payload: ReturnVehicleRequest) -> ExtraFeePreview:
         contract = self.contract_dal.get_detailed(contract_id)
         if not contract:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy hợp đồng.")
         if contract.status != ContractStatus.ACTIVE:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Hợp đồng này đã kết thúc.")
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Hợp đồng này chưa giao xe hoặc đã kết thúc.")
         return self.calculate_extra_fees(contract, contract.vehicle, payload)
 
     def return_vehicle_and_checkout(
@@ -272,7 +477,7 @@ class RentalService:
         if contract.status != ContractStatus.ACTIVE:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Hợp đồng đã được thanh toán hoặc hủy trước đó.",
+                detail="Hợp đồng chưa bàn giao xe hoặc đã quyết toán trước đó.",
             )
 
         vehicle = contract.vehicle
@@ -290,9 +495,12 @@ class RentalService:
 
         with transaction_scope(self.db):
             contract.actual_return_date = payload.actual_return_date
+            contract.actual_return_at = datetime.now()
             contract.return_odometer = payload.return_odometer
             contract.return_fuel_percent = payload.return_fuel_percent
             contract.return_notes = payload.return_notes
+            if payload.return_photos:
+                contract.return_photos = json.dumps(payload.return_photos)
             contract.late_hours = payload.late_hours
             contract.extra_km_charge = fee_summary.extra_km_charge
             contract.late_fee_charge = fee_summary.late_fee_charge
