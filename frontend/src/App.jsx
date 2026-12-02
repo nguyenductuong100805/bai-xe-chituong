@@ -9,6 +9,7 @@ import {
   LogOut,
   MapPin,
   Menu,
+  MessageSquare,
   Plus,
   Search,
   Users,
@@ -24,6 +25,7 @@ import DashboardView from "./components/DashboardView";
 import DriverPortalView from "./components/DriverPortalView";
 import DriversDispatchView from "./components/DriversDispatchView";
 import FleetManagementView from "./components/FleetManagementView";
+import MessagesInboxView from "./components/MessagesInboxView";
 import MiotoExplore from "./components/MiotoExplore";
 import ReturnCheckoutModal from "./components/ReturnCheckoutModal";
 import VehicleDetailModal from "./components/VehicleDetailModal";
@@ -41,6 +43,7 @@ const NAV_ITEMS = [
   { id: "DASHBOARD", label: "Tổng quan vận hành", icon: LayoutDashboard },
   { id: "FLEET", label: "Quản lý Đội xe", icon: Car },
   { id: "CONTRACTS", label: "Đơn đặt xe & Hợp đồng", icon: FileText },
+  { id: "MESSAGES", label: "Tin nhắn & Phân xử", icon: MessageSquare },
   { id: "DRIVERS", label: "Điều phối & Tài xế", icon: Users },
   { id: "CALENDAR", label: "Lịch đặt xe (Ngày/Tháng)", icon: CalendarDays },
   { id: "EXPLORE", label: "Khám phá xe (Mioto)", icon: Compass },
@@ -65,6 +68,7 @@ export default function App() {
   const [dashboard, setDashboard] = useState(null);
   const [vehicles, setVehicles] = useState([]);
   const [contracts, setContracts] = useState([]);
+  const [messagesSummary, setMessagesSummary] = useState({});
 
   const [detailVehicleId, setDetailVehicleId] = useState(null);
   const [bookingTarget, setBookingTarget] = useState(null);
@@ -72,23 +76,26 @@ export default function App() {
 
   const loadAll = useCallback(async () => {
     try {
-      const [dash, vehs, ctrs] = await Promise.all([
+      const [dash, vehs, ctrs, msgSum] = await Promise.all([
         api.getDashboard(),
         api.getVehicles(),
         api.getContracts(),
+        api.getMessagesSummary().catch(() => ({})),
       ]);
       setDashboard(dash);
       setVehicles(vehs);
       setContracts(ctrs);
+      setMessagesSummary(msgSum || {});
     } catch {
       // ignore transient errors
     }
   }, []);
 
   useEffect(() => {
-    if (auth) {
-      loadAll();
-    }
+    if (!auth) return;
+    loadAll();
+    const timer = setInterval(loadAll, 5000);
+    return () => clearInterval(timer);
   }, [auth, loadAll]);
 
   const handleLoginSuccess = (authData) => {
@@ -111,6 +118,7 @@ export default function App() {
         auth={auth}
         vehicles={vehicles}
         contracts={contracts}
+        messagesSummary={messagesSummary}
         onRefresh={loadAll}
         onProfileUpdated={handleLoginSuccess}
         onLogout={handleLogout}
@@ -124,6 +132,7 @@ export default function App() {
         auth={auth}
         vehicles={vehicles}
         contracts={contracts}
+        messagesSummary={messagesSummary}
         onRefresh={loadAll}
         onProfileUpdated={handleLoginSuccess}
         onLogout={handleLogout}
@@ -329,6 +338,16 @@ export default function App() {
               onRefresh={loadAll}
               onReturnCheckout={(c) => setCheckoutContract(c)}
               onOpenNewBooking={handleQuickNewBooking}
+            />
+          )}
+
+          {activeTab === "MESSAGES" && (
+            <MessagesInboxView
+              contracts={contracts}
+              messagesSummary={messagesSummary}
+              actorRole="ADMIN"
+              actorName="Admin Nhà Xe Chí Tường"
+              onRefresh={loadAll}
             />
           )}
 

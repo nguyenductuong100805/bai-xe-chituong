@@ -7,6 +7,7 @@ import ChatWidget from "./ChatWidget";
 import ContractChatModal from "./ContractChatModal";
 import HandoverConfirmModal from "./HandoverConfirmModal";
 import LiveRentalTimer from "./LiveRentalTimer";
+import MessagesInboxView from "./MessagesInboxView";
 import MiotoExplore from "./MiotoExplore";
 import VehicleDetailModal from "./VehicleDetailModal";
 
@@ -14,6 +15,7 @@ export default function CustomerPortalView({
   auth,
   vehicles,
   contracts,
+  messagesSummary = {},
   onRefresh,
   onProfileUpdated,
   onLogout,
@@ -39,8 +41,12 @@ export default function CustomerPortalView({
   const [saveMsg, setSaveMsg] = useState("");
 
   const myContracts = contracts.filter(
-    (c) => c.customer_id === customer.id || c.customer?.phone === customer.phone
+    (c) => c.customer_id === customer.id || c.customer?.phone?.trim() === customer.phone?.trim()
   );
+  const unreadCount = myContracts.filter((c) => {
+    const s = messagesSummary[String(c.id)];
+    return s && s.count > 0 && s.last_sender_role !== "CUSTOMER";
+  }).length;
 
   const handleImmediateCancel = async (c) => {
     const reason = window.prompt(
@@ -124,6 +130,25 @@ export default function CustomerPortalView({
             <FileText className="h-4 w-4" /> Hợp đồng của tôi ({myContracts.length})
           </button>
           <button
+            onClick={() => setTab("MESSAGES")}
+            className={`flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-left text-[13px] font-semibold ${
+              tab === "MESSAGES"
+                ? "bg-[#00236f] text-white"
+                : "text-[#444651] hover:bg-[#f2f3ff]"
+            }`}
+          >
+            <span className="flex items-center gap-3">
+              <MessageSquare className="h-4 w-4" /> Tin nhắn Chủ xe
+            </span>
+            {unreadCount > 0 ? (
+              <span className="rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                {unreadCount} mới
+              </span>
+            ) : (
+              <span className="text-xs opacity-70">({myContracts.length})</span>
+            )}
+          </button>
+          <button
             onClick={() => setTab("PROFILE")}
             className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-[13px] font-semibold ${
               tab === "PROFILE"
@@ -164,6 +189,14 @@ export default function CustomerPortalView({
               }`}
             >
               Hợp đồng
+            </button>
+            <button
+              onClick={() => setTab("MESSAGES")}
+              className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
+                tab === "MESSAGES" ? "bg-[#00236f] text-white" : "bg-slate-100"
+              }`}
+            >
+              Tin nhắn {unreadCount > 0 ? `(${unreadCount})` : ""}
             </button>
             <button
               onClick={() => setTab("PROFILE")}
@@ -321,6 +354,16 @@ export default function CustomerPortalView({
                 </div>
               )}
             </div>
+          )}
+
+          {tab === "MESSAGES" && (
+            <MessagesInboxView
+              contracts={myContracts}
+              messagesSummary={messagesSummary}
+              actorRole="CUSTOMER"
+              actorName={profileForm.full_name}
+              onRefresh={onRefresh}
+            />
           )}
 
           {tab === "PROFILE" && (

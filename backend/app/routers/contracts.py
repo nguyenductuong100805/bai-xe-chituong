@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.dal.contract_dal import ContractDAL
 from app.dal.vehicle_dal import VehicleDAL
-from app.models.entities import PromoCode
+from app.models.entities import ContractMessage, PromoCode
 from app.models.enums import ContractStatus
 from app.schemas.schemas import (
     CancelContractRequest,
@@ -33,6 +33,31 @@ def list_active_promos(db: Session = Depends(get_db)):
     return list(
         db.execute(select(PromoCode).where(PromoCode.is_active.is_(True))).scalars().all()
     )
+
+
+@router.get("/messages-summary")
+def get_messages_summary(db: Session = Depends(get_db)):
+    msgs = list(
+        db.execute(select(ContractMessage).order_by(ContractMessage.created_at.asc())).scalars().all()
+    )
+    summary = {}
+    for m in msgs:
+        cid = str(m.contract_id)
+        if cid not in summary:
+            summary[cid] = {
+                "contract_id": m.contract_id,
+                "count": 0,
+                "last_message": "",
+                "last_sender_role": "",
+                "last_sender_name": "",
+                "last_at": None,
+            }
+        summary[cid]["count"] += 1
+        summary[cid]["last_message"] = m.message
+        summary[cid]["last_sender_role"] = m.sender_role
+        summary[cid]["last_sender_name"] = m.sender_name
+        summary[cid]["last_at"] = m.created_at.isoformat()
+    return summary
 
 
 @router.get("", response_model=List[ContractOut])

@@ -150,6 +150,7 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   getContractMessages: (contractId) => request(`/contracts/${contractId}/messages`),
+  getMessagesSummary: () => request("/contracts/messages-summary"),
   sendContractMessage: (contractId, payload) =>
     request(`/contracts/${contractId}/messages`, {
       method: "POST",

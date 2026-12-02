@@ -19,6 +19,7 @@ import { RENTAL_TYPE_LABEL, STATUS_META, formatDate, formatVND } from "../utils/
 import ContractChatModal from "./ContractChatModal";
 import HandoverConfirmModal from "./HandoverConfirmModal";
 import LiveRentalTimer from "./LiveRentalTimer";
+import MessagesInboxView from "./MessagesInboxView";
 import ReturnCheckoutModal from "./ReturnCheckoutModal";
 
 const PHOTO_SLOTS = [
@@ -58,6 +59,7 @@ export default function DriverPortalView({
   auth,
   vehicles,
   contracts = [],
+  messagesSummary = {},
   onRefresh,
   onProfileUpdated,
   onLogout,
@@ -128,10 +130,14 @@ export default function DriverPortalView({
   const [walkaroundVideoUrl, setWalkaroundVideoUrl] = useState("");
 
   const myVehicles = vehicles.filter(
-    (v) => v.driver_id === driver.id || v.driver_phone === driver.phone
+    (v) => v.driver_id === driver.id || (driver.phone && v.driver_phone?.trim() === driver.phone.trim())
   );
   const myVehicleIds = new Set(myVehicles.map((v) => v.id));
   const driverContracts = contracts.filter((c) => myVehicleIds.has(c.vehicle_id));
+  const unreadCount = driverContracts.filter((c) => {
+    const s = messagesSummary[String(c.id)];
+    return s && s.count > 0 && s.last_sender_role !== "DRIVER";
+  }).length;
 
   const handleQrUpload = async (file) => {
     if (!file) return;
@@ -299,6 +305,25 @@ export default function DriverPortalView({
             <FileText className="h-4 w-4" /> Đơn đặt & Giao nhận ({driverContracts.length})
           </button>
           <button
+            onClick={() => setTab("MESSAGES")}
+            className={`flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-left text-[13px] font-semibold ${
+              tab === "MESSAGES"
+                ? "bg-[#00236f] text-white"
+                : "text-[#444651] hover:bg-[#f2f3ff]"
+            }`}
+          >
+            <span className="flex items-center gap-3">
+              <MessageSquare className="h-4 w-4" /> Tin nhắn khách hàng
+            </span>
+            {unreadCount > 0 ? (
+              <span className="rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                {unreadCount} mới
+              </span>
+            ) : (
+              <span className="text-xs opacity-70">({driverContracts.length})</span>
+            )}
+          </button>
+          <button
             onClick={() => setTab("MY_VEHICLES")}
             className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-[13px] font-semibold ${
               tab === "MY_VEHICLES"
@@ -340,6 +365,22 @@ export default function DriverPortalView({
               }`}
             >
               Đăng ký xe
+            </button>
+            <button
+              onClick={() => setTab("DRIVER_CONTRACTS")}
+              className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
+                tab === "DRIVER_CONTRACTS" ? "bg-[#00236f] text-white" : "bg-slate-100"
+              }`}
+            >
+              Đơn đặt ({driverContracts.length})
+            </button>
+            <button
+              onClick={() => setTab("MESSAGES")}
+              className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
+                tab === "MESSAGES" ? "bg-[#00236f] text-white" : "bg-slate-100"
+              }`}
+            >
+              Tin nhắn {unreadCount > 0 ? `(${unreadCount})` : ""}
             </button>
             <button
               onClick={() => setTab("MY_VEHICLES")}
@@ -944,6 +985,16 @@ export default function DriverPortalView({
                 </div>
               )}
             </div>
+          )}
+
+          {tab === "MESSAGES" && (
+            <MessagesInboxView
+              contracts={driverContracts}
+              messagesSummary={messagesSummary}
+              actorRole="DRIVER"
+              actorName={profileForm.full_name}
+              onRefresh={onRefresh}
+            />
           )}
 
           {tab === "MY_VEHICLES" && (
