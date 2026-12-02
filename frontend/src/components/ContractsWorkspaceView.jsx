@@ -1,7 +1,16 @@
 import { useEffect, useState } from "react";
 import { CheckCircle2, Clock, FileText, Fuel, Gauge, MessageSquare, Plus } from "lucide-react";
 import { api } from "../api/client";
-import { CONTRACT_STATUS_META, RENTAL_TYPE_LABEL, formatDate, formatDateTime, formatVND } from "../utils/format";
+import {
+  CHAUFFEUR_PACKAGE_LABEL,
+  CONTRACT_STATUS_META,
+  RENTAL_TYPE_LABEL,
+  ROLE_LABEL_VI,
+  formatDate,
+  formatDateTime,
+  formatVND,
+  formatVehicleName,
+} from "../utils/format";
 import ContractChatModal from "./ContractChatModal";
 import HandoverConfirmModal from "./HandoverConfirmModal";
 import LiveRentalTimer from "./LiveRentalTimer";
@@ -42,7 +51,7 @@ export default function ContractsWorkspaceView({
     try {
       await api.approveBooking(c.id, {
         actor_role: "ADMIN",
-        actor_name: "Admin Nhà Xe Chí Tường",
+        actor_name: "Admin Bãi Xe Chí Tường",
       });
       onRefresh?.();
     } catch (err) {
@@ -54,7 +63,7 @@ export default function ContractsWorkspaceView({
     try {
       await api.confirmDeposit(c.id, {
         actor_role: "ADMIN",
-        actor_name: "Admin Nhà Xe Chí Tường",
+        actor_name: "Admin Bãi Xe Chí Tường",
       });
       onRefresh?.();
     } catch (err) {
@@ -68,13 +77,13 @@ export default function ContractsWorkspaceView({
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-            Hệ thống quản trị hợp đồng điện tử & State Machine
+            Hệ thống quản lý hợp đồng thuê xe trực tuyến
           </p>
           <h2 className="mt-1 text-2xl font-bold tracking-tight text-[#131b2e]">
             Quản lý Đơn đặt & Hợp đồng thuê xe
           </h2>
           <p className="text-sm text-[#444651]">
-            Kiểm soát toàn bộ vòng đời đơn: Duyệt yêu cầu, Xác nhận cọc, Bàn giao 2 bên, Đang chạy & Quyết toán trả xe.
+            Theo dõi xuyên suốt từ lúc khách đặt xe, chuyển tiền cọc, bàn giao nhận xe đến khi trả xe và tất toán.
           </p>
         </div>
         <button
@@ -92,11 +101,11 @@ export default function ContractsWorkspaceView({
           <div className="mt-1 text-2xl font-extrabold text-[#131b2e]">{contracts.length}</div>
         </div>
         <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs">
-          <div className="text-xs font-semibold text-slate-500">Đang thực hiện (ACTIVE)</div>
+          <div className="text-xs font-semibold text-slate-500">Đang trong chuyến đi</div>
           <div className="mt-1 text-2xl font-extrabold text-[#00236f]">{activeCount}</div>
         </div>
         <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs">
-          <div className="text-xs font-semibold text-slate-500">Đã hoàn tất (COMPLETED)</div>
+          <div className="text-xs font-semibold text-slate-500">Đã hoàn thành chuyến</div>
           <div className="mt-1 text-2xl font-extrabold text-emerald-700">{completedCount}</div>
         </div>
         <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs">
@@ -194,26 +203,26 @@ export default function ContractsWorkspaceView({
                         isSelected ? "bg-[#eaedff]/70" : "hover:bg-slate-50"
                       }`}
                     >
-                      <td className="px-4 py-3 font-mono text-xs font-bold text-[#00236f]">
+                      <td className="whitespace-nowrap px-4 py-3 font-mono text-xs font-bold text-[#00236f]">
                         {c.contract_code}
                       </td>
                       <td className="px-4 py-3">
                         <div className="font-semibold text-slate-900">{c.customer?.full_name}</div>
-                        <div className="text-xs text-slate-500">{c.customer?.phone}</div>
+                        <div className="whitespace-nowrap text-xs text-slate-500">{c.customer?.phone}</div>
                       </td>
                       <td className="px-4 py-3">
                         <div className="font-semibold text-slate-900">
-                          {c.vehicle?.brand} {c.vehicle?.model}
+                          {formatVehicleName(c.vehicle?.brand, c.vehicle?.model)}
                         </div>
-                        <div className="text-xs text-slate-500">
+                        <div className="whitespace-nowrap text-xs text-slate-500">
                           {c.vehicle?.license_plate} &bull; {RENTAL_TYPE_LABEL[c.rental_type]}
                         </div>
                       </td>
-                      <td className="px-4 py-3 text-xs text-slate-600">
+                      <td className="whitespace-nowrap px-4 py-3 text-xs text-slate-600">
                         <div>{formatDate(c.start_date)}</div>
                         <div>→ {formatDate(c.expected_end_date)}</div>
                       </td>
-                      <td className="px-4 py-3 text-right font-bold text-slate-900">
+                      <td className="whitespace-nowrap px-4 py-3 text-right font-bold text-slate-900">
                         <div>{formatVND(c.total_amount)}</div>
                         {c.total_extra_fee > 0 && (
                           <div className="text-[11px] font-medium text-rose-600">
@@ -222,7 +231,7 @@ export default function ContractsWorkspaceView({
                         )}
                       </td>
                       <td className="px-4 py-3 text-center">
-                        <span className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${st.cls}`}>
+                        <span className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${st.cls}`}>
                           {c.status === "ACTIVE" ? <Clock className="h-3 w-3" /> : <CheckCircle2 className="h-3 w-3" />}
                           {st.label}
                         </span>
@@ -267,11 +276,11 @@ export default function ContractsWorkspaceView({
                 </div>
               )}
 
-              {/* Chỉ số ODO */}
+              {/* Chỉ số đồng hồ km */}
               <div className="rounded-xl bg-[#f2f3ff] p-3.5">
                 <div className="mb-2 flex items-center justify-between text-xs font-bold text-[#131b2e]">
                   <span className="flex items-center gap-1.5">
-                    <Gauge className="h-4 w-4 text-[#00236f]" /> Chỉ số ODO & Quãng đường
+                    <Gauge className="h-4 w-4 text-[#00236f]" /> Đồng hồ km & Quãng đường
                   </span>
                   <span className="text-[11px] text-[#00687a]">
                     Định mức {selectedContract.vehicle?.daily_km_limit} km/ngày
@@ -279,14 +288,14 @@ export default function ContractsWorkspaceView({
                 </div>
                 <div className="grid grid-cols-2 gap-3 text-xs">
                   <div className="rounded-lg bg-white p-2.5">
-                    <div className="text-slate-400">ODO Bàn giao</div>
+                    <div className="text-slate-400">Số km lúc giao</div>
                     <div className="mt-0.5 text-sm font-extrabold text-slate-900">
                       {selectedContract.handover_odometer.toLocaleString()} km
                     </div>
                   </div>
                   <div className="rounded-lg bg-white p-2.5">
                     <div className="text-slate-400">
-                      {selectedContract.return_odometer ? "ODO Khi trả" : "ODO Hiện tại"}
+                      {selectedContract.return_odometer ? "Số km lúc trả" : "Số km hiện tại"}
                     </div>
                     <div className="mt-0.5 text-sm font-extrabold text-[#00236f]">
                       {(
@@ -299,6 +308,26 @@ export default function ContractsWorkspaceView({
                   </div>
                 </div>
               </div>
+
+              {selectedContract.rental_type === "WITH_DRIVER" && (
+                <div className="rounded-xl border border-cyan-200 bg-cyan-50/50 p-3 text-xs text-slate-700">
+                  <div className="font-bold text-[#004e5c]">
+                    Gói xe có tài xế: {CHAUFFEUR_PACKAGE_LABEL[selectedContract.chauffeur_package] || "Theo ngày"}
+                  </div>
+                  {(selectedContract.pickup_location || selectedContract.dropoff_location) && (
+                    <div className="mt-1">
+                      Lộ trình: <strong>{selectedContract.pickup_location || "—"}</strong> →{" "}
+                      <strong>{selectedContract.dropoff_location || "—"}</strong>
+                    </div>
+                  )}
+                  {selectedContract.overnight_nights > 0 && (
+                    <div className="mt-0.5">
+                      Lưu trú qua đêm: <strong>{selectedContract.overnight_nights} đêm</strong> (
+                      {formatVND(selectedContract.overnight_fee)})
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Mức nhiên liệu */}
               <div className="rounded-xl border border-slate-100 bg-slate-50 p-3.5 text-xs">
@@ -373,22 +402,30 @@ export default function ContractsWorkspaceView({
                 </div>
               </div>
 
-              {/* Nhật ký chuyển đổi trạng thái State Machine */}
+              {/* Nhật ký xử lý đơn */}
               {selectedContract.state_logs?.length > 0 && (
                 <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs">
                   <div className="mb-1.5 font-bold text-slate-700">
-                    Nhật ký chuyển trạng thái ({selectedContract.state_logs.length}):
+                    Lịch sử cập nhật đơn ({selectedContract.state_logs.length}):
                   </div>
                   <div className="max-h-32 space-y-1.5 overflow-y-auto">
-                    {selectedContract.state_logs.map((lg) => (
-                      <div key={lg.id} className="rounded-lg bg-white p-2 text-[11px] shadow-2xs">
-                        <div className="font-bold text-[#00236f]">
-                          {lg.from_status || "NEW"} → {lg.to_status} ({lg.actor_role})
+                    {selectedContract.state_logs.map((lg) => {
+                      const fromLabel = lg.from_status
+                        ? CONTRACT_STATUS_META[lg.from_status]?.label || "Bước trước"
+                        : "Tạo đơn mới";
+                      const toLabel =
+                        CONTRACT_STATUS_META[lg.to_status]?.label || "Đã cập nhật";
+                      const roleLabel = ROLE_LABEL_VI[lg.actor_role] || "Hệ thống";
+                      return (
+                        <div key={lg.id} className="rounded-lg bg-white p-2 text-[11px] shadow-2xs">
+                          <div className="font-bold text-[#00236f]">
+                            {fromLabel} → {toLabel} ({roleLabel})
+                          </div>
+                          {lg.reason && <div className="text-slate-600">{lg.reason}</div>}
+                          <div className="text-[10px] text-slate-400">{formatDateTime(lg.created_at)}</div>
                         </div>
-                        {lg.reason && <div className="text-slate-600">{lg.reason}</div>}
-                        <div className="text-[10px] text-slate-400">{formatDateTime(lg.created_at)}</div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -437,7 +474,7 @@ export default function ContractsWorkspaceView({
                     onClick={() => handleAdminConfirmDeposit(selectedContract)}
                     className="w-full rounded-xl bg-emerald-600 py-2.5 text-xs font-bold text-white hover:bg-emerald-700"
                   >
-                    Xác nhận đã nhận cọc (Chuyển CONFIRMED)
+                    Xác nhận đã nhận tiền cọc (Giữ lịch chính thức)
                   </button>
                 )}
 
@@ -447,7 +484,7 @@ export default function ContractsWorkspaceView({
                     onClick={() => setHandoverContract(selectedContract)}
                     className="w-full rounded-xl bg-amber-600 py-2.5 text-xs font-bold text-white hover:bg-amber-700"
                   >
-                    Xác nhận bàn giao xe (CONFIRMED → ACTIVE)
+                    Xác nhận bàn giao xe & Bắt đầu chuyến đi
                   </button>
                 )}
 
@@ -485,7 +522,7 @@ export default function ContractsWorkspaceView({
         <ContractChatModal
           contract={chatContract}
           actorRole="ADMIN"
-          actorName="Admin Nhà Xe Chí Tường"
+          actorName="Admin Bãi Xe Chí Tường"
           onClose={() => setChatContract(null)}
           onUpdated={onRefresh}
         />

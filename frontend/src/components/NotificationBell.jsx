@@ -3,7 +3,7 @@ import { Bell, CheckCheck } from "lucide-react";
 import { api } from "../api/client";
 import { formatDateTime } from "../utils/format";
 
-export default function NotificationBell({ role, recipientId }) {
+export default function NotificationBell({ role, recipientId, onInboxLoaded }) {
   const [open, setOpen] = useState(false);
   const [inbox, setInbox] = useState({ unread_count: 0, items: [] });
 
@@ -13,32 +13,52 @@ export default function NotificationBell({ role, recipientId }) {
     try {
       const data = await api.getNotifications(role, recipientId);
       setInbox(data);
+      onInboxLoaded?.(data);
     } catch {
       // ignore transient errors
     }
-  }, [role, recipientId]);
+  }, [role, recipientId, onInboxLoaded]);
 
   useEffect(() => {
     loadInbox();
-    const timer = setInterval(loadInbox, 8000);
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        loadInbox();
+      }
+    }, 12000);
     return () => clearInterval(timer);
   }, [loadInbox]);
 
-  const handleToggle = () => {
+  const handleToggle = async () => {
     const next = !open;
     setOpen(next);
-    if (next) loadInbox();
+    if (next) {
+      await loadInbox();
+      if (inbox.unread_count > 0) {
+        setInbox((prev) => ({
+          unread_count: 0,
+          items: prev.items.map((it) => ({ ...it, is_read: true })),
+        }));
+        api.markAllNotificationsRead(role, recipientId).catch(() => {});
+      }
+    }
   };
 
   const handleMarkRead = async (item) => {
     if (item.is_read) return;
+    setInbox((prev) => ({
+      unread_count: Math.max(0, prev.unread_count - 1),
+      items: prev.items.map((it) => (it.id === item.id ? { ...it, is_read: true } : it)),
+    }));
     await api.markNotificationRead(item.id).catch(() => {});
-    loadInbox();
   };
 
   const handleMarkAllRead = async () => {
+    setInbox((prev) => ({
+      unread_count: 0,
+      items: prev.items.map((it) => ({ ...it, is_read: true })),
+    }));
     await api.markAllNotificationsRead(role, recipientId).catch(() => {});
-    loadInbox();
   };
 
   return (
@@ -46,7 +66,7 @@ export default function NotificationBell({ role, recipientId }) {
       <button
         type="button"
         onClick={handleToggle}
-        title="Thông báo hệ thống"
+        title="Thông báo của bạn"
         className="relative rounded-xl border border-slate-200 bg-white p-2 text-slate-700 hover:bg-slate-50"
       >
         <Bell className="h-4 w-4" />
@@ -60,18 +80,18 @@ export default function NotificationBell({ role, recipientId }) {
       {open && (
         <>
           <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
-          <div className="absolute right-0 z-50 mt-2 w-80 sm:w-96 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+          <div className="absolute right-0 z-50 mt-2 w-80 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl sm:w-96">
             <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50 px-4 py-3">
               <span className="text-xs font-bold text-[#131b2e]">
-                Thông báo của bạn ({inbox.unread_count} chưa đọc)
+                Thông báo của bạn ({inbox.unread_count} mới)
               </span>
-              {inbox.unread_count > 0 && (
+              {inbox.items.length > 0 && (
                 <button
                   type="button"
                   onClick={handleMarkAllRead}
                   className="flex items-center gap-1 text-[11px] font-semibold text-[#00236f] hover:underline"
                 >
-                  <CheckCheck className="h-3.5 w-3.5" /> Đọc tất cả
+                  <CheckCheck className="h-3.5 w-3.5" /> Đã xem hết
                 </button>
               )}
             </div>

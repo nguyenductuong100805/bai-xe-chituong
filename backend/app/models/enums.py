@@ -2,28 +2,28 @@ from enum import Enum
 
 
 class VehicleStatus(str, Enum):
-    AVAILABLE = "AVAILABLE"               # Rảnh
-    RENTED = "RENTED"                     # Đang thuê
-    MAINTENANCE = "MAINTENANCE"           # Bảo trì
+    AVAILABLE = "AVAILABLE"               # Sẵn sàng đón khách
+    RENTED = "RENTED"                     # Đang cho thuê
+    MAINTENANCE = "MAINTENANCE"           # Đang bảo dưỡng
 
 
 class ListingStatus(str, Enum):
     """Trạng thái duyệt đăng tin & hiển thị xe trên sàn (tách biệt với trạng thái vận hành VehicleStatus)."""
 
     DRAFT = "DRAFT"                       # Bản nháp chủ xe đang soạn
-    PENDING_REVIEW = "PENDING_REVIEW"     # Chờ Admin kiểm duyệt hồ sơ xe
-    APPROVED = "APPROVED"                 # Đã duyệt — được hiển thị tìm kiếm
-    REJECTED = "REJECTED"                 # Bị từ chối (kèm lý do)
-    PAUSED = "PAUSED"                     # Chủ xe tạm ẩn không nhận khách mới
+    PENDING_REVIEW = "PENDING_REVIEW"     # Chờ Ban quản trị kiểm duyệt
+    APPROVED = "APPROVED"                 # Đã duyệt — đang hiển thị nhận khách
+    REJECTED = "REJECTED"                 # Cần chỉnh sửa lại (kèm lý do)
+    PAUSED = "PAUSED"                     # Chủ xe tạm ngừng nhận khách
 
 
 class LicenseVerificationStatus(str, Enum):
     """Trạng thái xác thực Giấy phép lái xe (GPLX) của khách thuê xe tự lái."""
 
-    UNSUBMITTED = "UNSUBMITTED"           # Chưa gửi hồ sơ GPLX
-    PENDING = "PENDING"                   # Chờ Admin duyệt
+    UNSUBMITTED = "UNSUBMITTED"           # Chưa gửi hồ sơ bằng lái
+    PENDING = "PENDING"                   # Đang chờ duyệt
     VERIFIED = "VERIFIED"                 # Đã xác thực hợp lệ
-    REJECTED = "REJECTED"                 # Bị từ chối (kèm lý do)
+    REJECTED = "REJECTED"                 # Chưa đạt yêu cầu (kèm lý do)
 
 
 class LicenseClass2024(str, Enum):
@@ -56,20 +56,120 @@ class RentalType(str, Enum):
     WITH_DRIVER = "WITH_DRIVER"           # Có tài xế
 
 
+class ChauffeurPackage(str, Enum):
+    """Các gói dịch vụ thuê xe có tài xế (Giai đoạn 3)."""
+
+    NONE = "NONE"                         # Áp dụng cho xe tự lái
+    CITY_HOURLY = "CITY_HOURLY"           # Nội thành tính theo giờ
+    CITY_DAILY = "CITY_DAILY"             # Nội thành trọn gói theo ngày
+    INTERCITY_KM = "INTERCITY_KM"         # Liên tỉnh tính theo quãng đường (km)
+    INTERCITY_TRIP = "INTERCITY_TRIP"     # Liên tỉnh trọn gói theo chuyến
+
+
+class IncidentType(str, Enum):
+    """Phân loại sự cố & tranh chấp trong chuyến đi."""
+
+    ACCIDENT = "ACCIDENT"                 # Va chạm / hư hỏng thân vỏ
+    TRAFFIC_FINE = "TRAFFIC_FINE"         # Vi phạm giao thông / phạt nguội
+    VEHICLE_BREAKDOWN = "VEHICLE_BREAKDOWN"  # Trục trặc kỹ thuật trên đường
+    BILLING_DISPUTE = "BILLING_DISPUTE"   # Khiếu nại chi phí / tiền cọc
+    OTHER = "OTHER"                       # Vấn đề phát sinh khác
+
+
+class IncidentStatus(str, Enum):
+    """Trạng thái xử lý hồ sơ sự cố & tranh chấp."""
+
+    OPEN = "OPEN"                         # Mới gửi — chờ tiếp nhận
+    UNDER_REVIEW = "UNDER_REVIEW"         # Ban quản trị đang xác minh
+    RESOLVED = "RESOLVED"                 # Đã có quyết định phân xử
+    CLOSED = "CLOSED"                     # Đã đóng hồ sơ
+
+
 class PricingMode(str, Enum):
     DAILY = "DAILY"                       # Thuê theo ngày
     MONTHLY = "MONTHLY"                   # Thuê theo tháng
 
 
 class ContractStatus(str, Enum):
-    REQUESTED = "REQUESTED"                     # Chờ chủ xe duyệt (khi xe tắt Đặt xe nhanh)
-    AWAITING_DEPOSIT = "AWAITING_DEPOSIT"       # Chờ khách chuyển khoản cọc (có hạn chót)
-    DEPOSIT_SUBMITTED = "DEPOSIT_SUBMITTED"     # Khách đã gửi bill cọc, chờ chủ xe xác nhận
-    CONFIRMED = "CONFIRMED"                     # Đã xác nhận cọc, giữ lịch cứng, chờ giao xe
-    PENDING_HANDOVER = "PENDING_HANDOVER"       # Trạng thái tương thích ngược dữ liệu cũ (~ CONFIRMED)
-    NEGOTIATING_CANCEL = "NEGOTIATING_CANCEL"   # Đang thương lượng hủy cuốc
-    ACTIVE = "ACTIVE"                           # Đã giao xe, đồng hồ đang chạy
-    COMPLETED = "COMPLETED"                     # Đã nghiệm thu trả xe & quyết toán xong
-    CANCELLED = "CANCELLED"                     # Đã hủy
-    EXPIRED = "EXPIRED"                         # Quá hạn duyệt / quá hạn cọc tự động hết hiệu lực
-    REJECTED = "REJECTED"                       # Chủ xe từ chối đơn hoặc từ chối bill cọc
+    REQUESTED = "REQUESTED"                     # Chờ chủ xe duyệt
+    AWAITING_DEPOSIT = "AWAITING_DEPOSIT"       # Chờ khách chuyển tiền cọc
+    DEPOSIT_SUBMITTED = "DEPOSIT_SUBMITTED"     # Đã gửi biên lai cọc, chờ chủ xe xác nhận
+    CONFIRMED = "CONFIRMED"                     # Đã xác nhận cọc, giữ lịch chờ giao xe
+    PENDING_HANDOVER = "PENDING_HANDOVER"       # Đã giữ lịch chờ giao xe (tương thích dữ liệu cũ)
+    NEGOTIATING_CANCEL = "NEGOTIATING_CANCEL"   # Đang thương lượng hủy chuyến
+    ACTIVE = "ACTIVE"                           # Đang trong chuyến đi
+    COMPLETED = "COMPLETED"                     # Đã trả xe & tất toán xong
+    CANCELLED = "CANCELLED"                     # Đã hủy chuyến
+    EXPIRED = "EXPIRED"                         # Hết thời hạn giữ đơn
+    REJECTED = "REJECTED"                       # Chủ xe từ chối nhận chuyến
+
+
+# ==============================================================================
+# BẢNG TỪ ĐIỂN VIỆT HÓA DỄ HIỂU (Dùng cho thông báo, lịch sử và thông điệp lỗi)
+# ==============================================================================
+
+VEHICLE_STATUS_VI = {
+    VehicleStatus.AVAILABLE.value: "Sẵn sàng đón khách",
+    VehicleStatus.RENTED.value: "Đang cho thuê",
+    VehicleStatus.MAINTENANCE.value: "Đang bảo dưỡng",
+}
+
+LISTING_STATUS_VI = {
+    ListingStatus.DRAFT.value: "Bản nháp",
+    ListingStatus.PENDING_REVIEW.value: "Chờ duyệt đăng xe",
+    ListingStatus.APPROVED.value: "Đang mở nhận khách",
+    ListingStatus.REJECTED.value: "Cần bổ sung thông tin",
+    ListingStatus.PAUSED.value: "Tạm ngừng nhận khách",
+}
+
+LICENSE_STATUS_VI = {
+    LicenseVerificationStatus.UNSUBMITTED.value: "Chưa gửi ảnh bằng lái",
+    LicenseVerificationStatus.PENDING.value: "Đang chờ duyệt bằng lái",
+    LicenseVerificationStatus.VERIFIED.value: "Đã xác thực bằng lái",
+    LicenseVerificationStatus.REJECTED.value: "Hồ sơ bằng lái cần gửi lại",
+}
+
+CONTRACT_STATUS_VI = {
+    ContractStatus.REQUESTED.value: "Chờ chủ xe duyệt",
+    ContractStatus.AWAITING_DEPOSIT.value: "Chờ chuyển tiền cọc",
+    ContractStatus.DEPOSIT_SUBMITTED.value: "Chờ xác nhận tiền cọc",
+    ContractStatus.CONFIRMED.value: "Đã giữ lịch — chờ nhận xe",
+    ContractStatus.PENDING_HANDOVER.value: "Đã giữ lịch — chờ nhận xe",
+    ContractStatus.NEGOTIATING_CANCEL.value: "Đang thương lượng hủy chuyến",
+    ContractStatus.ACTIVE.value: "Đang trong chuyến đi",
+    ContractStatus.COMPLETED.value: "Đã hoàn thành chuyến",
+    ContractStatus.CANCELLED.value: "Đã hủy chuyến",
+    ContractStatus.EXPIRED.value: "Quá thời hạn thanh toán/duyệt",
+    ContractStatus.REJECTED.value: "Chủ xe từ chối chuyến",
+}
+
+CHAUFFEUR_PACKAGE_VI = {
+    ChauffeurPackage.NONE.value: "Tự lái",
+    ChauffeurPackage.CITY_HOURLY.value: "Nội thành tính theo giờ",
+    ChauffeurPackage.CITY_DAILY.value: "Nội thành trọn gói ngày",
+    ChauffeurPackage.INTERCITY_KM.value: "Liên tỉnh tính theo km",
+    ChauffeurPackage.INTERCITY_TRIP.value: "Liên tỉnh trọn gói chuyến",
+}
+
+INCIDENT_TYPE_VI = {
+    IncidentType.ACCIDENT.value: "Va chạm / trầy xước xe",
+    IncidentType.TRAFFIC_FINE.value: "Vi phạm giao thông / phạt nguội",
+    IncidentType.VEHICLE_BREAKDOWN.value: "Xe gặp sự cố kỹ thuật",
+    IncidentType.BILLING_DISPUTE.value: "Khiếu nại chi phí / tiền cọc",
+    IncidentType.OTHER.value: "Vấn đề phát sinh khác",
+}
+
+INCIDENT_STATUS_VI = {
+    IncidentStatus.OPEN.value: "Mới gửi báo cáo",
+    IncidentStatus.UNDER_REVIEW.value: "Đang xác minh",
+    IncidentStatus.RESOLVED.value: "Đã có kết quả phân xử",
+    IncidentStatus.CLOSED.value: "Đã đóng hồ sơ",
+}
+
+ROLE_VI = {
+    "CUSTOMER": "Khách thuê",
+    "DRIVER": "Chủ xe / Tài xế",
+    "OWNER": "Chủ xe",
+    "ADMIN": "Quản trị viên",
+    "SYSTEM": "Hệ thống tự động",
+}

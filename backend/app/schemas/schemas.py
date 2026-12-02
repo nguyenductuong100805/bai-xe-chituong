@@ -6,8 +6,11 @@ from typing import Dict, List, Optional
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.models.enums import (
+    ChauffeurPackage,
     ContractStatus,
     ExtensionStatus,
+    IncidentStatus,
+    IncidentType,
     LicenseVerificationStatus,
     ListingStatus,
     PricingMode,
@@ -134,6 +137,9 @@ class VehicleCreate(BaseModel):
     holiday_rate: Optional[float] = Field(default=None, gt=0)
     monthly_rate: float = Field(..., gt=0)
     driver_daily_fee: float = Field(default=0.0, ge=0)
+    chauffeur_hourly_rate: Optional[float] = Field(default=None, ge=0)
+    chauffeur_intercity_per_km: Optional[float] = Field(default=None, ge=0)
+    driver_overnight_fee: float = Field(default=350000.0, ge=0)
     daily_km_limit: int = Field(default=250, gt=0)
     extra_km_fee: float = Field(default=5000.0, ge=0)
     late_hour_fee: float = Field(default=100000.0, ge=0)
@@ -195,13 +201,17 @@ class ReviewOut(BaseModel):
     reviewer_role: str = "CUSTOMER"
     target_customer_id: Optional[int] = None
     author_name: str
+    author_username: Optional[str] = None
+    author_avatar_url: Optional[str] = None
     rating: int
     comment: str
     created_at: datetime
 
 
 class ReviewCreate(BaseModel):
-    author_name: str = Field(..., min_length=2)
+    author_name: Optional[str] = None
+    author_username: Optional[str] = None
+    author_avatar_url: Optional[str] = None
     rating: int = Field(..., ge=1, le=5)
     comment: str = Field(..., min_length=3)
 
@@ -209,6 +219,8 @@ class ReviewCreate(BaseModel):
 class ContractReviewCreateRequest(BaseModel):
     reviewer_role: str = "CUSTOMER"  # CUSTOMER | OWNER
     author_name: str = Field(..., min_length=2)
+    author_username: Optional[str] = None
+    author_avatar_url: Optional[str] = None
     rating: int = Field(..., ge=1, le=5)
     comment: str = Field(..., min_length=3)
 
@@ -265,6 +277,9 @@ class VehicleOut(BaseModel):
     holiday_rate: Optional[float] = None
     monthly_rate: float
     driver_daily_fee: float
+    chauffeur_hourly_rate: Optional[float] = None
+    chauffeur_intercity_per_km: Optional[float] = None
+    driver_overnight_fee: float = 350000.0
     daily_km_limit: int
     extra_km_fee: float
     late_hour_fee: float
@@ -313,7 +328,9 @@ class CustomerOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
+    username: Optional[str] = None
     full_name: str
+    avatar_url: Optional[str] = None
     date_of_birth: Optional[date] = None
     phone: str
     email: Optional[str] = None
@@ -334,7 +351,9 @@ class DriverProfileOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
+    username: Optional[str] = None
     full_name: str
+    avatar_url: Optional[str] = None
     date_of_birth: Optional[date] = None
     phone: str
     email: Optional[str] = None
@@ -359,6 +378,7 @@ class CustomerRegisterRequest(BaseModel):
     username: str = Field(..., min_length=3)
     password: str = Field(..., min_length=4)
     full_name: str = Field(..., min_length=2)
+    avatar_url: Optional[str] = None
     date_of_birth: Optional[date] = None
     phone: str = Field(..., min_length=8)
     email: Optional[str] = None
@@ -375,6 +395,7 @@ class DriverRegisterRequest(BaseModel):
     username: str = Field(..., min_length=3)
     password: str = Field(..., min_length=4)
     full_name: str = Field(..., min_length=2)
+    avatar_url: Optional[str] = None
     date_of_birth: Optional[date] = None
     phone: str = Field(..., min_length=8)
     email: Optional[str] = None
@@ -390,6 +411,7 @@ class DriverRegisterRequest(BaseModel):
 
 class ProfileUpdateRequest(BaseModel):
     full_name: str = Field(..., min_length=2)
+    avatar_url: Optional[str] = None
     date_of_birth: Optional[date] = None
     phone: str = Field(..., min_length=8)
     email: Optional[str] = None
@@ -412,8 +434,17 @@ class AuthResponse(BaseModel):
     username: str
     role: str
     full_name: str
+    avatar_url: Optional[str] = None
+    access_token: Optional[str] = None
     customer: Optional[CustomerOut] = None
     driver: Optional[DriverProfileOut] = None
+
+
+class KycSignedUrlsOut(BaseModel):
+    customer_id: int
+    expires_in_seconds: int
+    license_front_url: Optional[str] = None
+    license_back_url: Optional[str] = None
 
 
 class BreakdownLineOut(BaseModel):
@@ -433,6 +464,11 @@ class QuoteRequest(BaseModel):
     vehicle_id: int
     rental_type: Optional[RentalType] = None
     pricing_mode: PricingMode = PricingMode.DAILY
+    chauffeur_package: ChauffeurPackage = ChauffeurPackage.NONE
+    pickup_location: Optional[str] = None
+    dropoff_location: Optional[str] = None
+    estimated_trip_km: int = Field(default=0, ge=0)
+    overnight_nights: int = Field(default=0, ge=0)
     start_date: date
     expected_end_date: date
     start_time: str = "08:00"
@@ -451,6 +487,9 @@ class QuoteOut(BaseModel):
     base_rental_fee: float
     duration_discount: float
     driver_fee: float
+    overnight_fee: float = 0.0
+    chauffeur_package: ChauffeurPackage = ChauffeurPackage.NONE
+    collateral_required: bool = True
     insurance_fee: float
     delivery_fee: float
     platform_service_fee: float
@@ -473,6 +512,11 @@ class ContractCreateRequest(BaseModel):
 
     rental_type: RentalType
     pricing_mode: PricingMode = PricingMode.DAILY
+    chauffeur_package: ChauffeurPackage = ChauffeurPackage.NONE
+    pickup_location: Optional[str] = None
+    dropoff_location: Optional[str] = None
+    estimated_trip_km: int = Field(default=0, ge=0)
+    overnight_nights: int = Field(default=0, ge=0)
     start_date: date
     expected_end_date: date
     start_time: str = "08:00"
@@ -673,6 +717,62 @@ class ReturnVehicleRequest(BaseModel):
     return_photos: List[str] = Field(default_factory=list)
 
 
+class IncidentCreateRequest(BaseModel):
+    contract_id: int
+    incident_type: IncidentType = IncidentType.OTHER
+    severity: str = "MEDIUM"  # LOW | MEDIUM | HIGH
+    description: str = Field(..., min_length=5)
+    evidence_urls: List[str] = Field(default_factory=list)
+    claimed_amount: float = Field(default=0.0, ge=0)
+    reporter_role: Optional[str] = None
+    reporter_name: Optional[str] = None
+
+
+class IncidentResolveRequest(BaseModel):
+    status: IncidentStatus  # UNDER_REVIEW | RESOLVED | CLOSED
+    admin_resolution_note: str = Field(..., min_length=3)
+    resolved_compensation_amount: float = Field(default=0.0, ge=0)
+    resolved_by: Optional[str] = None
+
+
+class IncidentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    contract_id: int
+    vehicle_id: int
+    reporter_role: str
+    reporter_name: str
+    incident_type: IncidentType
+    severity: str
+    description: str
+    evidence_urls: List[str] = Field(default_factory=list, validation_alias="evidence_urls_json")
+    claimed_amount: float
+    status: IncidentStatus
+    admin_resolution_note: Optional[str] = None
+    resolved_compensation_amount: float = 0.0
+    resolved_by: Optional[str] = None
+    created_at: datetime
+    resolved_at: Optional[datetime] = None
+    contract_code: Optional[str] = None
+    vehicle_plate: Optional[str] = None
+    vehicle_name: Optional[str] = None
+    customer_name: Optional[str] = None
+
+    @field_validator("evidence_urls", mode="before")
+    @classmethod
+    def parse_evidence(cls, v):
+        if v is None:
+            return []
+        if isinstance(v, str):
+            try:
+                parsed = json.loads(v)
+                return parsed if isinstance(parsed, list) else []
+            except Exception:
+                return []
+        return v
+
+
 class ContractOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -682,6 +782,12 @@ class ContractOut(BaseModel):
     customer_id: int
     rental_type: RentalType
     pricing_mode: PricingMode
+    chauffeur_package: ChauffeurPackage = ChauffeurPackage.NONE
+    pickup_location: Optional[str] = None
+    dropoff_location: Optional[str] = None
+    estimated_trip_km: int = 0
+    overnight_nights: int = 0
+    overnight_fee: float = 0.0
     start_date: date
     expected_end_date: date
     start_datetime: Optional[datetime] = None
@@ -765,9 +871,11 @@ class ContractOut(BaseModel):
     created_at: datetime
     vehicle: Optional[VehicleOut] = None
     customer: Optional[CustomerOut] = None
+    contact_unlocked: bool = False
     state_logs: List[ContractStateLogOut] = []
     extensions: List[TripExtensionOut] = []
     reviews: List[ReviewOut] = []
+    incidents: List[IncidentOut] = []
 
 
 class ExtraFeePreview(BaseModel):
@@ -797,10 +905,42 @@ class ExtraFeePreview(BaseModel):
     breakdown_lines: List[BreakdownLineOut] = []
 
 
+class OwnerRevenueContractItemOut(BaseModel):
+    contract_id: int
+    contract_code: str
+    vehicle_id: int
+    vehicle_name: str
+    license_plate: str
+    customer_name: str
+    completed_date: date
+    gross_amount: float
+    platform_service_fee: float
+    extra_fees: float
+    net_owner_earning: float
+
+
+class OwnerRevenueReportOut(BaseModel):
+    driver_id: int
+    start_date: Optional[date] = None
+    end_date: Optional[date] = None
+    completed_trips: int
+    active_trips: int
+    gross_revenue: float
+    platform_service_fees: float
+    extra_fees_collected: float
+    net_earnings: float
+    items: List[OwnerRevenueContractItemOut] = []
+
+
 class DashboardSummary(BaseModel):
     vehicle_status_counts: Dict[str, int]
+    contract_status_counts: Dict[str, int] = Field(default_factory=dict)
     total_vehicles: int
     active_contracts: int
     completed_contracts: int
+    pending_license_count: int = 0
+    pending_vehicle_count: int = 0
+    open_incidents_count: int = 0
+    total_platform_fees: float = 0.0
     total_revenue: float
     total_extra_fees: float

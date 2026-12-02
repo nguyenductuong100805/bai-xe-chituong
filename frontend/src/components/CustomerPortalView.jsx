@@ -1,12 +1,17 @@
 import { useEffect, useState } from "react";
 import {
+  AlertTriangle,
   CalendarPlus,
   Car,
   Clock,
   Compass,
+  ExternalLink,
   FileText,
+  Lock,
   LogOut,
+  MapPin,
   MessageSquare,
+  Phone,
   Save,
   ShieldAlert,
   ShieldCheck,
@@ -16,18 +21,23 @@ import {
 } from "lucide-react";
 import { api } from "../api/client";
 import {
+  CHAUFFEUR_PACKAGE_LABEL,
   CONTRACT_STATUS_META,
+  INCIDENT_STATUS_META,
+  INCIDENT_TYPE_META,
   LICENSE_CLASS_OPTIONS_2024,
   LICENSE_STATUS_META,
   RENTAL_TYPE_LABEL,
   formatDate,
   formatDateTime,
   formatVND,
+  formatVehicleName,
 } from "../utils/format";
 import BookingModal from "./BookingModal";
 import ChatWidget from "./ChatWidget";
 import ContractChatModal from "./ContractChatModal";
 import HandoverConfirmModal from "./HandoverConfirmModal";
+import IncidentReportModal from "./IncidentReportModal";
 import LiveRentalTimer from "./LiveRentalTimer";
 import MessagesInboxView from "./MessagesInboxView";
 import MiotoExplore from "./MiotoExplore";
@@ -52,13 +62,19 @@ export default function CustomerPortalView({
   const [chatContract, setChatContract] = useState(null);
   const [extensionContract, setExtensionContract] = useState(null);
   const [reviewContract, setReviewContract] = useState(null);
+  const [incidentContract, setIncidentContract] = useState(null);
+  const [kycSignedLinks, setKycSignedLinks] = useState(null);
   const [uploadingDepositId, setUploadingDepositId] = useState(null);
   const [uploadingLicense, setUploadingLicense] = useState(false);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [showLicenseForm, setShowLicenseForm] = useState(false);
   const [actionMsg, setActionMsg] = useState("");
 
   const customer = auth.customer || {};
+  const currentAvatar = customer.avatar_url || auth.avatar_url || "";
   const [profileForm, setProfileForm] = useState({
     full_name: customer.full_name || auth.full_name || "",
+    avatar_url: currentAvatar,
     date_of_birth: customer.date_of_birth || "",
     phone: customer.phone || "",
     email: customer.email || "",
@@ -73,8 +89,7 @@ export default function CustomerPortalView({
   const [saving, setSaving] = useState(false);
   const [saveMsg, setSaveMsg] = useState("");
 
-  // Tự động đồng bộ trạng thái duyệt GPLX mới nhất từ server
-  useEffect(() => {
+  const syncFreshProfile = () => {
     if (!auth?.user_id) return;
     api
       .getProfile(auth.user_id)
@@ -82,13 +97,25 @@ export default function CustomerPortalView({
         if (
           fresh?.customer &&
           (fresh.customer.license_status !== customer.license_status ||
-            fresh.customer.license_class !== customer.license_class)
+            fresh.customer.license_class !== customer.license_class ||
+            fresh.customer.avatar_url !== customer.avatar_url)
         ) {
           onProfileUpdated(fresh);
         }
       })
       .catch(() => {});
+  };
+
+  // Tự động đồng bộ ngay trạng thái duyệt GPLX từ server khi chuyển tab hoặc đang chờ duyệt
+  useEffect(() => {
+    syncFreshProfile();
   }, [tab]);
+
+  useEffect(() => {
+    if (customer.license_status !== "PENDING") return undefined;
+    const id = setInterval(syncFreshProfile, 12000);
+    return () => clearInterval(id);
+  }, [customer.license_status, auth?.user_id]);
 
   const publicVehicles = vehicles.filter(
     (v) => !v.listing_status || v.listing_status === "APPROVED"
@@ -110,15 +137,44 @@ export default function CustomerPortalView({
     setUploadingLicense(true);
     setSaveMsg("");
     try {
-      const { url } = await api.uploadVehicleMedia(file);
+      let uploaded;
+      try {
+        uploaded = await api.uploadPrivateKycDocument(file);
+      } catch {
+        uploaded = await api.uploadVehicleMedia(file);
+      }
       setProfileForm((prev) => ({
         ...prev,
-        [side === "FRONT" ? "license_front_url" : "license_back_url"]: url,
+        [side === "FRONT" ? "license_front_url" : "license_back_url"]: uploaded.url,
       }));
     } catch (err) {
       setSaveMsg(err.message);
     } finally {
       setUploadingLicense(false);
+    }
+  };
+
+  const handleUploadAvatar = async (file) => {
+    if (!file) return;
+    setUploadingAvatar(true);
+    setSaveMsg("");
+    try {
+      const uploaded = await api.uploadVehicleMedia(file);
+      setProfileForm((prev) => ({ ...prev, avatar_url: uploaded.url }));
+    } catch (err) {
+      setSaveMsg(err.message);
+    } finally {
+      setUploadingAvatar(false);
+    }
+  };
+
+  const handleOpenMyKycSignedLinks = async () => {
+    if (!customer.id) return;
+    try {
+      const links = await api.getCustomerKycSignedUrls(customer.id);
+      setKycSignedLinks(links);
+    } catch (err) {
+      setSaveMsg(err.message);
     }
   };
 
@@ -232,7 +288,7 @@ export default function CustomerPortalView({
               <Car className="h-5 w-5" />
             </div>
             <div>
-              <div className="text-sm font-extrabold text-[#00236f]">Nhà Xe Chí Tường</div>
+              <div className="text-sm font-extrabold text-[#00236f]">Bãi Xe Chí Tường</div>
               <div className="text-[11px] text-slate-500">Cổng Khách Hàng</div>
             </div>
           </div>
@@ -343,11 +399,29 @@ export default function CustomerPortalView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 text-sm font-bold text-[#131b2e]">
-            <span>Xin chào, {profileForm.full_name}</span>
+            {profileForm.avatar_url ? (
+              <img
+                src={profileForm.avatar_url}
+                alt={profileForm.full_name}
+                className="h-8 w-8 rounded-full border border-slate-200 object-cover"
+              />
+            ) : (
+              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[#00236f] text-xs font-bold text-white">
+                {(profileForm.full_name || "K").charAt(0).toUpperCase()}
+              </div>
+            )}
+            <div className="leading-tight">
+              <div>Xin chào, {profileForm.full_name}</div>
+              {auth?.username && (
+                <div className="font-mono text-[11px] font-semibold text-slate-500">
+                  @{auth.username}
+                </div>
+              )}
+            </div>
             <button
               type="button"
               onClick={() => setTab("PROFILE")}
-              className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${licenseBadge.cls}`}
+              className={`whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${licenseBadge.cls}`}
             >
               GPLX: {licenseBadge.label}
               {customer.license_class ? ` (${customer.license_class})` : ""}
@@ -355,7 +429,18 @@ export default function CustomerPortalView({
           </div>
 
           <div className="flex items-center gap-2">
-            <NotificationBell role="CUSTOMER" recipientId={customer.id} />
+            <NotificationBell
+              role="CUSTOMER"
+              recipientId={customer.id}
+              onInboxLoaded={(items) => {
+                if (
+                  customer.license_status === "PENDING" ||
+                  items.some((n) => n.category === "LICENSE" && !n.is_read)
+                ) {
+                  syncFreshProfile();
+                }
+              }}
+            />
             <button
               onClick={onLogout}
               className="flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 lg:hidden"
@@ -390,6 +475,7 @@ export default function CustomerPortalView({
 
               <MiotoExplore
                 vehicles={publicVehicles}
+                contracts={contracts}
                 onViewDetail={(id) => setDetailVehicleId(id)}
                 onBook={(vehicle) =>
                   setBookingTarget({
@@ -448,24 +534,51 @@ export default function CustomerPortalView({
                         <div className="flex flex-wrap items-start justify-between gap-3">
                           <div>
                             <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-mono text-xs font-bold text-[#00236f]">
+                              <span className="whitespace-nowrap font-mono text-xs font-bold text-[#00236f]">
                                 {c.contract_code}
                               </span>
-                              <span className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${st.cls}`}>
+                              <span className={`whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${st.cls}`}>
                                 {st.label}
                               </span>
-                              <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">
+                              <span className="whitespace-nowrap rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">
                                 {RENTAL_TYPE_LABEL[c.rental_type]}
                               </span>
                             </div>
                             <h3 className="mt-1 text-base font-bold text-slate-900">
-                              {c.vehicle?.brand} {c.vehicle?.model} ({c.vehicle?.license_plate})
+                              {formatVehicleName(c.vehicle?.brand, c.vehicle?.model)} ({c.vehicle?.license_plate})
                             </h3>
                             <p className="text-xs text-slate-500">
                               Lịch: {formatDate(c.start_date)} → {formatDate(c.expected_end_date)} &bull; Tổng:{" "}
                               <strong>{formatVND(c.total_amount)}</strong> &bull; Cọc:{" "}
                               <strong>{formatVND(c.deposit_amount)}</strong>
                             </p>
+                            {c.rental_type === "WITH_DRIVER" && (
+                              <p className="mt-1 text-xs font-medium text-[#004e5c]">
+                                Gói: <strong>{CHAUFFEUR_PACKAGE_LABEL[c.chauffeur_package] || "Có tài xế"}</strong>
+                                {c.pickup_location ? ` • Đón: ${c.pickup_location}` : ""}
+                                {c.dropoff_location ? ` → Đến: ${c.dropoff_location}` : ""}
+                                {c.overnight_nights > 0 ? ` • Lưu trú: ${c.overnight_nights} đêm` : ""}
+                              </p>
+                            )}
+                            {c.contact_unlocked ? (
+                              <div className="mt-1.5 flex flex-wrap items-center gap-3 text-xs text-emerald-800">
+                                <span className="inline-flex items-center gap-1 font-semibold">
+                                  <Phone className="h-3.5 w-3.5" />
+                                  Chủ xe / Tài xế: {c.vehicle?.driver_name || c.vehicle?.owner_name || "Nhà xe"} ({c.vehicle?.driver_phone || "Đang cập nhật"})
+                                </span>
+                                {c.vehicle?.vehicle_address && (
+                                  <span className="inline-flex items-center gap-1">
+                                    <MapPin className="h-3.5 w-3.5" />
+                                    Điểm nhận xe: <strong>{c.vehicle.vehicle_address}</strong>
+                                  </span>
+                                )}
+                              </div>
+                            ) : (
+                              <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-slate-500">
+                                <Lock className="h-3 w-3 text-slate-400" />
+                                Số điện thoại chủ xe và địa chỉ nhận xe chi tiết sẽ mở hiển thị ngay sau khi đơn được xác nhận tiền cọc.
+                              </div>
+                            )}
                           </div>
 
                           {c.status === "ACTIVE" && (
@@ -584,7 +697,43 @@ export default function CustomerPortalView({
                               <Star className="h-3.5 w-3.5" /> Đánh giá Xe & Chủ xe
                             </button>
                           )}
+
+                          {["CONFIRMED", "PENDING_HANDOVER", "NEGOTIATING_CANCEL", "ACTIVE", "COMPLETED", "CANCELLED"].includes(
+                            c.status
+                          ) && (
+                            <button
+                              onClick={() => setIncidentContract(c)}
+                              className="flex items-center gap-1.5 rounded-xl border border-rose-200 bg-white px-3.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                            >
+                              <AlertTriangle className="h-3.5 w-3.5" />
+                              Sự cố / Khiếu nại {c.incidents?.length ? `(${c.incidents.length})` : ""}
+                            </button>
+                          )}
                         </div>
+
+                        {c.incidents?.length > 0 && (
+                          <div className="mt-3 space-y-1.5 rounded-xl border border-rose-100 bg-rose-50/40 p-3 text-xs">
+                            {c.incidents.map((inc) => (
+                              <div key={inc.id} className="flex flex-wrap items-center justify-between gap-2">
+                                <span>
+                                  <strong>{INCIDENT_TYPE_META[inc.incident_type] || "Sự cố"}:</strong> {inc.description}
+                                  {inc.admin_resolution_note && (
+                                    <span className="ml-1 font-semibold text-emerald-800">
+                                      • Kết luận BQT: {inc.admin_resolution_note}
+                                    </span>
+                                  )}
+                                </span>
+                                <span
+                                  className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                                    INCIDENT_STATUS_META[inc.status]?.cls || "bg-white"
+                                  }`}
+                                >
+                                  {INCIDENT_STATUS_META[inc.status]?.label || "Đang xử lý"}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     );
                   })}
@@ -617,7 +766,7 @@ export default function CustomerPortalView({
                       Bắt buộc xác thực GPLX trước khi đặt xe <strong>Tự lái</strong>. Thuê xe Có tài xế không cần GPLX.
                     </p>
                   </div>
-                  <span className={`rounded-full border px-3 py-1 text-xs font-bold ${licenseBadge.cls}`}>
+                  <span className={`whitespace-nowrap rounded-full border px-3 py-1 text-xs font-bold ${licenseBadge.cls}`}>
                     {licenseBadge.label}
                   </span>
                 </div>
@@ -628,90 +777,201 @@ export default function CustomerPortalView({
                   </div>
                 )}
 
-                <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-slate-600">
-                      Số GPLX (12 chữ số) *
-                    </label>
-                    <input
-                      placeholder="VD: 790123456789"
-                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                      value={profileForm.driver_license}
-                      onChange={(e) =>
-                        setProfileForm({ ...profileForm, driver_license: e.target.value })
-                      }
-                    />
-                  </div>
+                {licenseStatus === "VERIFIED" && !showLicenseForm ? (
+                  <div className="mt-4 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 text-xs text-emerald-900">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <div className="text-sm font-extrabold text-emerald-900">
+                          ✓ Bằng lái xe hạng {customer.license_class || "B"} đã được xác thực thành công!
+                        </div>
+                        <p className="mt-1 text-emerald-800">
+                          Số GPLX: <strong className="font-mono">{customer.driver_license || profileForm.driver_license}</strong> &bull; Bạn đã đủ điều kiện đặt mọi dòng xe Tự lái và Có tài xế trên Bãi Xe Chí Tường.
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {(customer.license_front_url || profileForm.license_front_url) && (
+                          <button
+                            type="button"
+                            onClick={handleOpenMyKycSignedLinks}
+                            className="rounded-xl border border-emerald-300 bg-white px-3.5 py-2 font-bold text-emerald-800 hover:bg-emerald-100"
+                          >
+                            Xem lại ảnh bằng lái (Link 5p)
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setShowLicenseForm(true)}
+                          className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          Cập nhật bằng lái mới
+                        </button>
+                      </div>
+                    </div>
 
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-slate-600">
-                      Hạng GPLX theo Luật 2024 (hiệu lực 01/01/2025) *
-                    </label>
-                    <select
-                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                      value={profileForm.license_class}
-                      onChange={(e) =>
-                        setProfileForm({ ...profileForm, license_class: e.target.value })
-                      }
-                    >
-                      {LICENSE_CLASS_OPTIONS_2024.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="mb-1 flex items-center gap-1 text-xs font-semibold text-slate-600">
-                      <Upload className="h-3.5 w-3.5" /> Ảnh mặt trước GPLX *
-                      {uploadingLicense && <span className="text-blue-600">(Đang tải...)</span>}
-                    </label>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={(e) => handleUploadLicensePhoto("FRONT", e.target.files?.[0])}
-                      className="w-full rounded-xl border border-dashed border-slate-300 p-2 text-xs"
-                    />
-                    {profileForm.license_front_url && (
-                      <img
-                        src={profileForm.license_front_url}
-                        alt="GPLX mặt trước"
-                        className="mt-2 h-28 rounded-xl border object-cover"
-                      />
+                    {kycSignedLinks && (kycSignedLinks.license_front_url || kycSignedLinks.license_back_url) && (
+                      <div className="mt-3 rounded-xl border border-sky-200 bg-white p-3 text-xs text-sky-900">
+                        <div className="font-bold">
+                          Đường dẫn bảo mật tạm thời (tự động hết hạn sau {Math.round((kycSignedLinks.expires_in_seconds || 300) / 60)} phút):
+                        </div>
+                        <div className="mt-2 flex flex-wrap gap-3">
+                          {kycSignedLinks.license_front_url && (
+                            <a
+                              href={kycSignedLinks.license_front_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 rounded-lg bg-sky-50 px-3 py-1.5 font-bold text-[#00236f] hover:underline"
+                            >
+                              <ExternalLink className="h-3.5 w-3.5" /> Xem mặt trước bằng lái
+                            </a>
+                          )}
+                          {kycSignedLinks.license_back_url && (
+                            <a
+                              href={kycSignedLinks.license_back_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 rounded-lg bg-sky-50 px-3 py-1.5 font-bold text-[#00236f] hover:underline"
+                            >
+                              <ExternalLink className="h-3.5 w-3.5" /> Xem mặt sau bằng lái
+                            </a>
+                          )}
+                        </div>
+                      </div>
                     )}
                   </div>
+                ) : (
+                  <>
+                    <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                      <div>
+                        <label className="mb-1 block text-xs font-semibold text-slate-600">
+                          Số GPLX (12 chữ số) *
+                        </label>
+                        <input
+                          placeholder="VD: 790123456789"
+                          className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                          value={profileForm.driver_license}
+                          onChange={(e) =>
+                            setProfileForm({ ...profileForm, driver_license: e.target.value })
+                          }
+                        />
+                      </div>
 
-                  <div>
-                    <label className="mb-1 flex items-center gap-1 text-xs font-semibold text-slate-600">
-                      <Upload className="h-3.5 w-3.5" /> Ảnh mặt sau GPLX (Tùy chọn)
-                    </label>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={(e) => handleUploadLicensePhoto("BACK", e.target.files?.[0])}
-                      className="w-full rounded-xl border border-dashed border-slate-300 p-2 text-xs"
-                    />
-                    {profileForm.license_back_url && (
-                      <img
-                        src={profileForm.license_back_url}
-                        alt="GPLX mặt sau"
-                        className="mt-2 h-28 rounded-xl border object-cover"
-                      />
+                      <div>
+                        <label className="mb-1 block text-xs font-semibold text-slate-600">
+                          Hạng GPLX theo Luật 2024 (hiệu lực 01/01/2025) *
+                        </label>
+                        <select
+                          className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                          value={profileForm.license_class}
+                          onChange={(e) =>
+                            setProfileForm({ ...profileForm, license_class: e.target.value })
+                          }
+                        >
+                          {LICENSE_CLASS_OPTIONS_2024.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="mb-1 flex items-center gap-1 text-xs font-semibold text-slate-600">
+                          <Upload className="h-3.5 w-3.5" /> Ảnh mặt trước GPLX *
+                          {uploadingLicense && <span className="text-blue-600">(Đang tải...)</span>}
+                        </label>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={(e) => handleUploadLicensePhoto("FRONT", e.target.files?.[0])}
+                          className="w-full rounded-xl border border-dashed border-slate-300 p-2 text-xs"
+                        />
+                        {profileForm.license_front_url && (
+                          <div className="mt-2 text-xs font-semibold text-emerald-700">
+                            ✓ Đã đính kèm ảnh mặt trước bằng lái trong kho bảo mật riêng tư
+                          </div>
+                        )}
+                      </div>
+
+                      <div>
+                        <label className="mb-1 flex items-center gap-1 text-xs font-semibold text-slate-600">
+                          <Upload className="h-3.5 w-3.5" /> Ảnh mặt sau bằng lái (Tùy chọn)
+                        </label>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={(e) => handleUploadLicensePhoto("BACK", e.target.files?.[0])}
+                          className="w-full rounded-xl border border-dashed border-slate-300 p-2 text-xs"
+                        />
+                        {profileForm.license_back_url && (
+                          <div className="mt-2 text-xs font-semibold text-emerald-700">
+                            ✓ Đã đính kèm ảnh mặt sau bằng lái trong kho bảo mật riêng tư
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {kycSignedLinks && (kycSignedLinks.license_front_url || kycSignedLinks.license_back_url) && (
+                      <div className="mt-3 rounded-xl border border-sky-200 bg-sky-50/70 p-3 text-xs text-sky-900">
+                        <div className="font-bold">
+                          Đường dẫn bảo mật tạm thời (tự động hết hạn sau {Math.round((kycSignedLinks.expires_in_seconds || 300) / 60)} phút):
+                        </div>
+                        <div className="mt-2 flex flex-wrap gap-3">
+                          {kycSignedLinks.license_front_url && (
+                            <a
+                              href={kycSignedLinks.license_front_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 rounded-lg bg-white px-3 py-1.5 font-bold text-[#00236f] shadow-2xs hover:underline"
+                            >
+                              <ExternalLink className="h-3.5 w-3.5" /> Xem mặt trước bằng lái
+                            </a>
+                          )}
+                          {kycSignedLinks.license_back_url && (
+                            <a
+                              href={kycSignedLinks.license_back_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 rounded-lg bg-white px-3 py-1.5 font-bold text-[#00236f] shadow-2xs hover:underline"
+                            >
+                              <ExternalLink className="h-3.5 w-3.5" /> Xem mặt sau bằng lái
+                            </a>
+                          )}
+                        </div>
+                      </div>
                     )}
-                  </div>
-                </div>
 
-                <div className="mt-4 flex justify-end">
-                  <button
-                    type="button"
-                    disabled={saving || uploadingLicense}
-                    onClick={handleSubmitLicenseVerification}
-                    className="rounded-xl bg-emerald-600 px-5 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
-                  >
-                    Gửi hồ sơ GPLX chờ Admin xác thực
-                  </button>
-                </div>
+                    <div className="mt-4 flex flex-wrap justify-end gap-2">
+                      {licenseStatus === "VERIFIED" && (
+                        <button
+                          type="button"
+                          onClick={() => setShowLicenseForm(false)}
+                          className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                        >
+                          Thu gọn
+                        </button>
+                      )}
+                      {(customer.license_front_url || profileForm.license_front_url) && (
+                        <button
+                          type="button"
+                          onClick={handleOpenMyKycSignedLinks}
+                          className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          Tạo link bảo mật xem lại ảnh bằng lái
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={saving || uploadingLicense}
+                        onClick={handleSubmitLicenseVerification}
+                        className="rounded-xl bg-emerald-600 px-5 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                      >
+                        {licenseStatus === "PENDING"
+                          ? "Cập nhật lại hồ sơ đang chờ duyệt"
+                          : "Gửi hồ sơ bằng lái chờ xác thực"}
+                      </button>
+                    </div>
+                  </>
+                )}
               </div>
 
               {/* Thông tin cá nhân */}
@@ -730,6 +990,37 @@ export default function CustomerPortalView({
                 )}
 
                 <form onSubmit={handleSaveProfile} className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div className="sm:col-span-2 flex flex-wrap items-center gap-4 rounded-xl border border-slate-100 bg-slate-50 p-3.5">
+                    {profileForm.avatar_url ? (
+                      <img
+                        src={profileForm.avatar_url}
+                        alt={profileForm.full_name}
+                        className="h-16 w-16 rounded-full border border-slate-200 object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[#00236f] text-xl font-extrabold text-white">
+                        {(profileForm.full_name || "K").charAt(0).toUpperCase()}
+                      </div>
+                    )}
+                    <div className="flex-1 text-xs">
+                      <div className="font-bold text-slate-800">
+                        Ảnh đại diện tài khoản {auth?.username ? `(@${auth.username})` : ""}
+                      </div>
+                      <p className="mt-0.5 text-slate-500">
+                        Hiển thị trên hồ sơ cá nhân, đánh giá chuyến đi và bảng quản lý khách hàng.
+                      </p>
+                      <label className="mt-2 inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-semibold text-[#00236f] hover:bg-slate-100">
+                        <Upload className="h-3.5 w-3.5" />
+                        {uploadingAvatar ? "Đang tải ảnh..." : "Tải ảnh đại diện mới"}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => handleUploadAvatar(e.target.files?.[0])}
+                        />
+                      </label>
+                    </div>
+                  </div>
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-slate-600">Họ và tên *</label>
                     <input
@@ -814,6 +1105,7 @@ export default function CustomerPortalView({
       {detailVehicleId && (
         <VehicleDetailModal
           vehicleId={detailVehicleId}
+          currentUser={auth}
           onClose={() => setDetailVehicleId(null)}
           onBook={(vehicle) => {
             setDetailVehicleId(null);
@@ -885,6 +1177,20 @@ export default function CustomerPortalView({
           actorName={profileForm.full_name}
           onClose={() => setChatContract(null)}
           onUpdated={onRefresh}
+        />
+      )}
+
+      {incidentContract && (
+        <IncidentReportModal
+          contract={incidentContract}
+          reporterRole="CUSTOMER"
+          reporterName={profileForm.full_name}
+          onClose={() => setIncidentContract(null)}
+          onSuccess={() => {
+            setIncidentContract(null);
+            setActionMsg("Đã gửi báo cáo sự cố/khiếu nại lên Ban quản trị!");
+            onRefresh();
+          }}
         />
       )}
 

@@ -4,7 +4,16 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.dal.base_dal import BaseDAL
-from app.models.entities import Customer, DriverProfile, UserAccount
+from app.models.entities import Customer, DriverProfile, RentalContract, UserAccount, Vehicle
+from app.models.enums import ContractStatus
+
+CONFIRMED_AND_BEYOND_FOR_KYC = (
+    ContractStatus.CONFIRMED,
+    ContractStatus.PENDING_HANDOVER,
+    ContractStatus.NEGOTIATING_CANCEL,
+    ContractStatus.ACTIVE,
+    ContractStatus.COMPLETED,
+)
 
 
 class AuthDAL(BaseDAL[UserAccount]):
@@ -48,6 +57,30 @@ class AuthDAL(BaseDAL[UserAccount]):
         stmt = select(Customer).order_by(Customer.id.desc())
         return list(self.db.execute(stmt).scalars().all())
 
+    def get_account_by_customer_id(self, customer_id: int) -> Optional[UserAccount]:
+        stmt = select(UserAccount).where(UserAccount.customer_id == customer_id).limit(1)
+        return self.db.execute(stmt).scalar_one_or_none()
+
+    def get_account_by_driver_id(self, driver_id: int) -> Optional[UserAccount]:
+        stmt = select(UserAccount).where(UserAccount.driver_id == driver_id).limit(1)
+        return self.db.execute(stmt).scalar_one_or_none()
+
+    def list_customers_with_accounts(self) -> List[tuple[Customer, Optional[str], Optional[str]]]:
+        stmt = (
+            select(Customer, UserAccount.username, UserAccount.avatar_url)
+            .outerjoin(UserAccount, UserAccount.customer_id == Customer.id)
+            .order_by(Customer.id.desc())
+        )
+        return list(self.db.execute(stmt).all())
+
+    def list_drivers_with_accounts(self) -> List[tuple[DriverProfile, Optional[str], Optional[str]]]:
+        stmt = (
+            select(DriverProfile, UserAccount.username, UserAccount.avatar_url)
+            .outerjoin(UserAccount, UserAccount.driver_id == DriverProfile.id)
+            .order_by(DriverProfile.id.desc())
+        )
+        return list(self.db.execute(stmt).all())
+
     def get_driver_by_id(self, driver_id: int) -> Optional[DriverProfile]:
         stmt = select(DriverProfile).where(DriverProfile.id == driver_id)
         return self.db.execute(stmt).scalar_one_or_none()
@@ -79,3 +112,20 @@ class AuthDAL(BaseDAL[UserAccount]):
     def list_drivers_desc(self) -> List[DriverProfile]:
         stmt = select(DriverProfile).order_by(DriverProfile.id.desc())
         return list(self.db.execute(stmt).scalars().all())
+
+    def driver_has_confirmed_contract_with_customer(self, driver_id: int, customer_id: int) -> bool:
+        """
+        Kiểm tra xem chủ xe (driver_id) có sở hữu xe trong ít nhất 1 hợp đồng
+        với khách hàng (customer_id) ở trạng thái >= CONFIRMED hay không.
+        """
+        stmt = (
+            select(RentalContract.id)
+            .join(Vehicle, Vehicle.id == RentalContract.vehicle_id)
+            .where(
+                Vehicle.driver_id == driver_id,
+                RentalContract.customer_id == customer_id,
+                RentalContract.status.in_(CONFIRMED_AND_BEYOND_FOR_KYC),
+            )
+            .limit(1)
+        )
+        return self.db.execute(stmt).scalar_one_or_none() is not None

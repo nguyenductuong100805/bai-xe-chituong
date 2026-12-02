@@ -211,7 +211,7 @@ export default function VehicleList({ vehicles, onRefresh, onBookVehicle }) {
 
                 <button
                   onClick={() => handleViewLogs(v)}
-                  title="Lịch sử State Machine"
+                  title="Lịch sử hoạt động của xe"
                   className="rounded-xl border border-slate-200 p-2 text-slate-600 hover:bg-slate-50"
                 >
                   <History className="h-4 w-4" />
@@ -222,13 +222,13 @@ export default function VehicleList({ vehicles, onRefresh, onBookVehicle }) {
         })}
       </div>
 
-      {/* Modal xem lịch sử State Machine */}
+      {/* Modal xem lịch sử hoạt động của xe */}
       {logsModalVehicle && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
           <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl">
             <div className="flex items-center justify-between border-b pb-3">
               <h3 className="font-bold text-slate-900">
-                Lịch sử State Machine — {logsModalVehicle.license_plate}
+                Lịch sử hoạt động của xe — {logsModalVehicle.license_plate}
               </h3>
               <button onClick={() => setLogsModalVehicle(null)} className="rounded-lg p-1 hover:bg-slate-100">
                 <X className="h-5 w-5" />

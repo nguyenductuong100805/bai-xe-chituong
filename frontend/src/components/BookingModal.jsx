@@ -1,7 +1,21 @@
 import { useEffect, useState } from "react";
-import { Car, Clock, FileText, QrCode, ShieldCheck, Tag, Truck, Upload, User, X, Zap } from "lucide-react";
+import {
+  Car,
+  Clock,
+  FileText,
+  MapPin,
+  Moon,
+  QrCode,
+  ShieldCheck,
+  Tag,
+  Truck,
+  Upload,
+  User,
+  X,
+  Zap,
+} from "lucide-react";
 import { api } from "../api/client";
-import { formatVND } from "../utils/format";
+import { CHAUFFEUR_PACKAGE_OPTIONS, formatDate, formatDateTime, formatVND, formatVehicleName } from "../utils/format";
 
 export default function BookingModal({
   vehicle,
@@ -16,6 +30,7 @@ export default function BookingModal({
 
   const [promos, setPromos] = useState([]);
   const [driverPayment, setDriverPayment] = useState(null);
+  const [busySlots, setBusySlots] = useState([]);
   const [uploadingProof, setUploadingProof] = useState(false);
   const [quote, setQuote] = useState(null);
   const [quoteError, setQuoteError] = useState("");
@@ -28,6 +43,11 @@ export default function BookingModal({
     customer_driver_license: defaultCustomer?.driver_license || "",
     rental_type: vehicle.rental_type,
     pricing_mode: "DAILY",
+    chauffeur_package: vehicle.rental_type === "WITH_DRIVER" ? "CITY_DAILY" : "NONE",
+    pickup_location: "",
+    dropoff_location: "",
+    estimated_trip_km: 120,
+    overnight_nights: 0,
     start_date: todayStr,
     expected_end_date: todayStr,
     start_time: "08:00",
@@ -36,7 +56,8 @@ export default function BookingModal({
     delivery_address: "",
     delivery_distance_km: 0,
     promo_code: "",
-    collateral_type: vehicle.no_collateral ? "NONE" : "MONEY",
+    collateral_type:
+      vehicle.rental_type === "WITH_DRIVER" || vehicle.no_collateral ? "NONE" : "MONEY",
     deposit_proof_image_url: "",
     handover_odometer: vehicle.current_odometer,
     handover_fuel_percent: 100,
@@ -48,9 +69,20 @@ export default function BookingModal({
   useEffect(() => {
     api.getPromos().then(setPromos).catch(() => {});
     api.getVehiclePaymentInfo(vehicle.id).then(setDriverPayment).catch(() => {});
+    api.getVehicleSchedule(vehicle.id).then(setBusySlots).catch(() => {});
   }, [vehicle.id]);
 
-  // Gọi bộ tính giá thống nhất trên Backend (POST /api/contracts/quote)
+  // Kiểm tra ngay trên giao diện xem khoảng ngày giờ khách chọn có đè lên lịch xe đã được đặt hay không
+  const overlappingBusySlot = busySlots.find((slot) => {
+    const pickStart = new Date(`${form.start_date}T${form.start_time || "08:00"}:00`);
+    const pickEnd = new Date(`${form.expected_end_date}T${form.end_time || "20:00"}:00`);
+    const slotStart = new Date(slot.start_datetime);
+    const slotEnd = new Date(slot.expected_end_datetime);
+    if (Number.isNaN(pickStart.getTime()) || Number.isNaN(pickEnd.getTime())) return false;
+    return pickStart < slotEnd && pickEnd > slotStart;
+  });
+
+  // Gọi bộ tính giá thống nhất trên hệ thống
   useEffect(() => {
     let active = true;
     const timer = setTimeout(async () => {
@@ -60,6 +92,16 @@ export default function BookingModal({
           vehicle_id: vehicle.id,
           rental_type: form.rental_type,
           pricing_mode: form.pricing_mode,
+          chauffeur_package:
+            form.rental_type === "WITH_DRIVER" ? form.chauffeur_package : "NONE",
+          pickup_location: form.pickup_location || null,
+          dropoff_location: form.dropoff_location || null,
+          estimated_trip_km:
+            form.rental_type === "WITH_DRIVER" && form.chauffeur_package === "INTERCITY_KM"
+              ? Number(form.estimated_trip_km) || 0
+              : 0,
+          overnight_nights:
+            form.rental_type === "WITH_DRIVER" ? Number(form.overnight_nights) || 0 : 0,
           start_date: form.start_date,
           expected_end_date: form.expected_end_date,
           start_time: form.start_time,
@@ -89,6 +131,9 @@ export default function BookingModal({
     vehicle.id,
     form.rental_type,
     form.pricing_mode,
+    form.chauffeur_package,
+    form.estimated_trip_km,
+    form.overnight_nights,
     form.start_date,
     form.expected_end_date,
     form.start_time,
@@ -116,14 +161,33 @@ export default function BookingModal({
     e.preventDefault();
     setError("");
     if (form.customer_phone.trim().length < 8) {
-      setError("Vui lòng nhập số điện thoại hợp lệ (tối thiểu 8 ký tự).");
+      setError("Vui lòng nhập số điện thoại hợp lệ (tối thiểu 8 chữ số).");
       return;
     }
+    if (form.customer_id_card.trim().length < 6) {
+      setError("Vui lòng nhập số CCCD / Căn cước hợp lệ (tối thiểu 6 ký tự).");
+      return;
+    }
+    if (isCustomerMode && form.rental_type === "WITH_DRIVER") {
+      if (!form.pickup_location.trim() || !form.dropoff_location.trim()) {
+        setError("Vui lòng nhập đầy đủ Điểm đón khách và Điểm đến cho chuyến đi có tài xế.");
+        return;
+      }
+    }
+
     setSubmitting(true);
     try {
       await api.createContract({
         vehicle_id: vehicle.id,
         ...form,
+        chauffeur_package:
+          form.rental_type === "WITH_DRIVER" ? form.chauffeur_package : "NONE",
+        estimated_trip_km:
+          form.rental_type === "WITH_DRIVER" ? Number(form.estimated_trip_km) || 0 : 0,
+        overnight_nights:
+          form.rental_type === "WITH_DRIVER" ? Number(form.overnight_nights) || 0 : 0,
+        collateral_type:
+          form.rental_type === "WITH_DRIVER" ? "NONE" : form.collateral_type,
         promo_code: form.promo_code.trim() || null,
         delivery_distance_km: Number(form.delivery_distance_km) || 0,
         deposit_amount: quote?.deposit_amount || 0,
@@ -178,7 +242,7 @@ export default function BookingModal({
                 )}
               </div>
               <p className="text-xs text-slate-500">
-                {vehicle.brand} {vehicle.model} — {vehicle.license_plate} ({vehicle.location_district})
+                {formatVehicleName(vehicle.brand, vehicle.model)} — {vehicle.license_plate} ({vehicle.location_district})
               </p>
             </div>
           </div>
@@ -188,16 +252,34 @@ export default function BookingModal({
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-5 p-6">
-          {(error || quoteError) && (
-            <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-              {error || quoteError}
+          {(error || quoteError || overlappingBusySlot) && (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">
+              {overlappingBusySlot
+                ? `Khung thời gian bạn chọn bị trùng với lịch xe đã đặt (${formatDateTime(overlappingBusySlot.start_datetime)} → ${formatDateTime(overlappingBusySlot.expected_end_datetime)}). Vui lòng chọn ngày trống khác!`
+                : error || quoteError}
+            </div>
+          )}
+
+          {busySlots.length > 0 && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-3.5 text-xs text-amber-900">
+              <div className="font-bold">Lưu ý — Các khoảng ngày xe đã kín lịch (đã khóa đặt trùng):</div>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {busySlots.map((s) => (
+                  <span
+                    key={s.contract_id}
+                    className="rounded-lg border border-amber-300 bg-white px-2.5 py-1 font-semibold text-rose-700"
+                  >
+                    Kín lịch: {formatDateTime(s.start_datetime)} → {formatDateTime(s.expected_end_datetime)}
+                  </span>
+                ))}
+              </div>
             </div>
           )}
 
           {/* Thông tin khách hàng */}
           <div>
             <h4 className="mb-2.5 flex items-center gap-1.5 text-sm font-semibold text-slate-700">
-              <User className="h-4 w-4 text-slate-500" /> Thông tin khách hàng
+              <User className="h-4 w-4 text-slate-500" /> Thông tin người thuê xe
             </h4>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
@@ -221,7 +303,7 @@ export default function BookingModal({
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-500">Số CCCD / CMND *</label>
+                <label className="mb-1 block text-xs font-medium text-slate-500">Số CCCD / Căn cước *</label>
                 <input
                   required
                   placeholder="Số CCCD gắn chip"
@@ -231,10 +313,13 @@ export default function BookingModal({
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-500">Số GPLX (nếu tự lái)</label>
+                <label className="mb-1 block text-xs font-medium text-slate-500">
+                  Số bằng lái xe {form.rental_type === "WITH_DRIVER" ? "(Không cần khi có tài xế)" : "(Bắt buộc khi tự lái)"}
+                </label>
                 <input
-                  placeholder="Số Giấy phép lái xe"
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
+                  placeholder={form.rental_type === "WITH_DRIVER" ? "Không yêu cầu bằng lái" : "Số Giấy phép lái xe"}
+                  disabled={form.rental_type === "WITH_DRIVER"}
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none disabled:bg-slate-100"
                   value={form.customer_driver_license}
                   onChange={(e) => setForm({ ...form, customer_driver_license: e.target.value })}
                 />
@@ -242,36 +327,68 @@ export default function BookingModal({
             </div>
           </div>
 
-          {/* Chi tiết thuê & giao nhận */}
+          {/* Chi tiết thuê & gói dịch vụ */}
           <div>
             <h4 className="mb-2.5 flex items-center gap-1.5 text-sm font-semibold text-slate-700">
-              <Car className="h-4 w-4 text-slate-500" /> Hình thức thuê & Thời gian
+              <Car className="h-4 w-4 text-slate-500" /> Hình thức thuê & Lịch trình
             </h4>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-500">Hình thức</label>
+                <label className="mb-1 block text-xs font-medium text-slate-500">Hình thức thuê</label>
                 <select
                   className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
                   value={form.rental_type}
-                  onChange={(e) => setForm({ ...form, rental_type: e.target.value })}
+                  onChange={(e) => {
+                    const nextType = e.target.value;
+                    setForm({
+                      ...form,
+                      rental_type: nextType,
+                      chauffeur_package:
+                        nextType === "WITH_DRIVER"
+                          ? form.chauffeur_package === "NONE"
+                            ? "CITY_DAILY"
+                            : form.chauffeur_package
+                          : "NONE",
+                      collateral_type:
+                        nextType === "WITH_DRIVER" || vehicle.no_collateral ? "NONE" : "MONEY",
+                    });
+                  }}
                 >
                   <option value="SELF_DRIVE">Tự lái</option>
-                  <option value="WITH_DRIVER">Có tài xế</option>
+                  <option value="WITH_DRIVER">Có tài xế đưa đón (Miễn thế chấp)</option>
                 </select>
               </div>
+
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-500">Gói tính giá</label>
-                <select
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                  value={form.pricing_mode}
-                  onChange={(e) => setForm({ ...form, pricing_mode: e.target.value })}
-                >
-                  <option value="DAILY">Theo ngày ({formatVND(vehicle.daily_rate)}/ngày thường)</option>
-                  <option value="MONTHLY">Theo tháng ({formatVND(vehicle.monthly_rate)}/tháng)</option>
-                </select>
+                <label className="mb-1 block text-xs font-medium text-slate-500">
+                  {form.rental_type === "WITH_DRIVER" ? "Gói dịch vụ có tài xế" : "Gói tính giá"}
+                </label>
+                {form.rental_type === "WITH_DRIVER" ? (
+                  <select
+                    className="w-full rounded-xl border border-emerald-300 bg-emerald-50/40 px-3 py-2 text-sm font-semibold text-slate-900"
+                    value={form.chauffeur_package}
+                    onChange={(e) => setForm({ ...form, chauffeur_package: e.target.value })}
+                  >
+                    {CHAUFFEUR_PACKAGE_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <select
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                    value={form.pricing_mode}
+                    onChange={(e) => setForm({ ...form, pricing_mode: e.target.value })}
+                  >
+                    <option value="DAILY">Theo ngày ({formatVND(vehicle.daily_rate)}/ngày thường)</option>
+                    <option value="MONTHLY">Theo tháng ({formatVND(vehicle.monthly_rate)}/tháng)</option>
+                  </select>
+                )}
               </div>
+
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-500">Ngày & giờ nhận xe</label>
+                <label className="mb-1 block text-xs font-medium text-slate-500">Ngày & giờ bắt đầu</label>
                 <div className="flex gap-2">
                   <input
                     type="date"
@@ -289,8 +406,9 @@ export default function BookingModal({
                   />
                 </div>
               </div>
+
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-500">Ngày & giờ trả dự kiến</label>
+                <label className="mb-1 block text-xs font-medium text-slate-500">Ngày & giờ kết thúc dự kiến</label>
                 <div className="flex gap-2">
                   <input
                     type="date"
@@ -309,6 +427,76 @@ export default function BookingModal({
                 </div>
               </div>
             </div>
+
+            {/* Lộ trình Điểm đón - Điểm đến & Lưu trú qua đêm cho dịch vụ Có tài xế */}
+            {form.rental_type === "WITH_DRIVER" && (
+              <div className="mt-3 space-y-3 rounded-2xl border border-cyan-200 bg-cyan-50/40 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-[#004e5c]">
+                  <span className="flex items-center gap-1.5">
+                    <MapPin className="h-4 w-4 text-[#00687a]" />
+                    Điểm đón – Điểm đến & Phụ phí lưu trú tài xế
+                  </span>
+                  <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                    Không cần bằng lái • Không thế chấp tài sản
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-600">
+                      Điểm đón khách {isCustomerMode ? "*" : ""}
+                    </label>
+                    <input
+                      required={isCustomerMode}
+                      placeholder="VD: 120 Nguyễn Huệ, Quận 1 hoặc Sân bay Tân Sơn Nhất"
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                      value={form.pickup_location}
+                      onChange={(e) => setForm({ ...form, pickup_location: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-600">
+                      Điểm đến / Hành trình chính {isCustomerMode ? "*" : ""}
+                    </label>
+                    <input
+                      required={isCustomerMode}
+                      placeholder="VD: TP. Vũng Tàu / Đà Lạt / Khu công nghiệp VSIP"
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                      value={form.dropoff_location}
+                      onChange={(e) => setForm({ ...form, dropoff_location: e.target.value })}
+                    />
+                  </div>
+                  {form.chauffeur_package === "INTERCITY_KM" && (
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-slate-600">
+                        Tổng quãng đường lộ trình dự kiến (km) *
+                      </label>
+                      <input
+                        type="number"
+                        min="10"
+                        required
+                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                        value={form.estimated_trip_km}
+                        onChange={(e) => setForm({ ...form, estimated_trip_km: e.target.value })}
+                      />
+                    </div>
+                  )}
+                  <div>
+                    <label className="mb-1 flex items-center gap-1 text-xs font-medium text-slate-600">
+                      <Moon className="h-3.5 w-3.5 text-indigo-600" />
+                      Số đêm tài xế nghỉ lại qua đêm ({formatVND(vehicle.driver_overnight_fee || 350000)}/đêm)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      max="30"
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                      value={form.overnight_nights}
+                      onChange={(e) => setForm({ ...form, overnight_nights: e.target.value })}
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Giao xe tận nơi & Bảo hiểm & Thế chấp */}
@@ -324,7 +512,7 @@ export default function BookingModal({
               Bảo hiểm chuyến đi ({formatVND(vehicle.insurance_daily_fee || 95000)}/ngày)
             </label>
 
-            {vehicle.delivery_available && (
+            {vehicle.delivery_available && form.rental_type === "SELF_DRIVE" && (
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                 <div className="sm:col-span-2">
                   <label className="mb-1 flex items-center gap-1 text-xs font-medium text-slate-500">
@@ -353,22 +541,28 @@ export default function BookingModal({
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-500">Thế chấp khi nhận xe</label>
-                <select
-                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
-                  value={form.collateral_type}
-                  onChange={(e) => setForm({ ...form, collateral_type: e.target.value })}
-                >
-                  {vehicle.no_collateral && <option value="NONE">Miễn thế chấp</option>}
-                  <option value="MONEY">Tiền mặt (15 triệu)</option>
-                  <option value="MOTORBIKE">Xe máy + Cà vẹt gốc</option>
-                </select>
+                {form.rental_type === "WITH_DRIVER" ? (
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800">
+                    Miễn thế chấp tài sản (Chuyến có tài xế)
+                  </div>
+                ) : (
+                  <select
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                    value={form.collateral_type}
+                    onChange={(e) => setForm({ ...form, collateral_type: e.target.value })}
+                  >
+                    {vehicle.no_collateral && <option value="NONE">Miễn thế chấp</option>}
+                    <option value="MONEY">Tiền mặt (15 triệu)</option>
+                    <option value="MOTORBIKE">Xe máy + Giấy đăng ký xe gốc</option>
+                  </select>
+                )}
               </div>
               <div>
                 <label className="mb-1 flex items-center gap-1 text-xs font-medium text-slate-500">
-                  <Tag className="h-3.5 w-3.5" /> Mã khuyến mãi ({promos.map((p) => p.code).join(", ") || "MIOTO10"})
+                  <Tag className="h-3.5 w-3.5" /> Mã giảm giá ({promos.map((p) => p.code).join(", ") || "CHITUONG10"})
                 </label>
                 <input
-                  placeholder="Nhập mã giảm giá..."
+                  placeholder="Nhập mã khuyến mãi..."
                   className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm uppercase"
                   value={form.promo_code}
                   onChange={(e) => setForm({ ...form, promo_code: e.target.value })}
@@ -377,11 +571,11 @@ export default function BookingModal({
             </div>
           </div>
 
-          {/* Biên bản giao xe (chỉ hiển thị cho Admin giao trực tiếp tại bãi) */}
+          {/* Biên bản giao xe (chỉ hiển thị cho Quản trị viên giao trực tiếp tại bãi) */}
           {!isCustomerMode && (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-500">Odo lúc giao (km)</label>
+                <label className="mb-1 block text-xs font-medium text-slate-500">Số km đồng hồ lúc giao</label>
                 <input
                   type="number"
                   min="0"
@@ -392,7 +586,7 @@ export default function BookingModal({
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-500">Nhiên liệu (%)</label>
+                <label className="mb-1 block text-xs font-medium text-slate-500">Mức nhiên liệu (%)</label>
                 <input
                   type="number"
                   min="0"
@@ -404,7 +598,7 @@ export default function BookingModal({
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-500">Ghi chú giao xe</label>
+                <label className="mb-1 block text-xs font-medium text-slate-500">Ghi chú tình trạng xe</label>
                 <input
                   className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
                   value={form.handover_notes}
@@ -414,11 +608,11 @@ export default function BookingModal({
             </div>
           )}
 
-          {/* Bảng breakdown giá trả về từ Backend */}
+          {/* Bảng chi tiết báo giá */}
           <div className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm">
             <div className="mb-1 flex items-center justify-between text-xs font-bold uppercase tracking-wider text-slate-500">
-              <span>Chi tiết báo giá tự động (từ hệ thống)</span>
-              {loadingQuote && <span className="text-blue-600">Đang tính lại...</span>}
+              <span>Chi tiết chi phí chuyến đi</span>
+              {loadingQuote && <span className="text-blue-600">Đang cập nhật giá...</span>}
             </div>
 
             {quote ? (
@@ -442,7 +636,7 @@ export default function BookingModal({
                         {d.day_type === "WEEKEND"
                           ? "(Cuối tuần)"
                           : d.day_type === "HOLIDAY"
-                          ? "(Lễ)"
+                          ? "(Ngày lễ)"
                           : d.day_type === "CUSTOM"
                           ? "(Giá riêng)"
                           : ""}
@@ -455,6 +649,14 @@ export default function BookingModal({
                   if (line.kind === "SUMMARY") {
                     const isTotal = line.code === "TOTAL_AMOUNT";
                     const isDeposit = line.code === "DEPOSIT_AMOUNT";
+                    const isNoCollateral = line.code === "NO_COLLATERAL_CHAUFFEUR";
+                    if (isNoCollateral) {
+                      return (
+                        <div key={line.code} className="pt-1 text-xs font-semibold text-emerald-700">
+                          ✓ {line.label}
+                        </div>
+                      );
+                    }
                     return (
                       <div
                         key={line.code}
@@ -487,7 +689,7 @@ export default function BookingModal({
                 })}
               </>
             ) : (
-              <div className="text-xs text-slate-500">Đang tải bảng tạm tính...</div>
+              <div className="text-xs text-slate-500">Đang tính chi phí dự kiến...</div>
             )}
           </div>
 
@@ -496,7 +698,7 @@ export default function BookingModal({
             <div className="rounded-2xl border border-purple-200 bg-purple-50/60 p-4 text-xs text-purple-900">
               <div className="font-bold">Xe áp dụng chế độ Chủ xe duyệt yêu cầu:</div>
               <p className="mt-1 leading-relaxed">
-                Bạn <strong>chưa cần chuyển tiền cọc ngay</strong>. Sau khi gửi yêu cầu, chủ xe có thời hạn duyệt đơn; khi chủ xe đồng ý, đơn sẽ chuyển sang trạng thái <strong>Chờ chuyển cọc</strong> để bạn thanh toán cọc giữ lịch.
+                Bạn <strong>chưa cần chuyển tiền cọc ngay</strong>. Sau khi gửi yêu cầu, chủ xe sẽ phản hồi; khi chủ xe đồng ý, hệ thống sẽ mở bước <strong>Chuyển tiền cọc</strong> để giữ lịch chính thức.
               </p>
             </div>
           )}
@@ -505,7 +707,7 @@ export default function BookingModal({
             <div className="space-y-3 rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4 text-xs">
               <div className="flex items-center gap-2 font-bold text-emerald-900">
                 <QrCode className="h-4 w-4 text-emerald-700" />
-                Thanh toán cọc giữ chỗ ({formatVND(quote?.deposit_amount || 0)}) — Có thể nộp ngay hoặc trong hạn giữ chỗ
+                Thanh toán cọc giữ lịch ({formatVND(quote?.deposit_amount || 0)}) — Có thể nộp ngay hoặc trong thời hạn giữ chỗ
               </div>
 
               {driverPayment && (driverPayment.bank_account_number || driverPayment.payment_qr_url) ? (
@@ -528,7 +730,7 @@ export default function BookingModal({
                     <div>
                       Chủ tài khoản: <strong>{driverPayment.bank_account_name || driverPayment.full_name}</strong>
                     </div>
-                    <div className="text-[11px] text-slate-500">Nội dung CK: DAT COC {vehicle.license_plate}</div>
+                    <div className="text-[11px] text-slate-500">Nội dung chuyển khoản: DAT COC {vehicle.license_plate}</div>
                   </div>
                 </div>
               ) : (
@@ -559,12 +761,12 @@ export default function BookingModal({
             </div>
           )}
 
-          {/* Chính sách hủy tóm tắt */}
+          {/* Quy định bảo mật & chính sách hủy */}
           {isCustomerMode && (
             <div className="rounded-xl border border-blue-200 bg-[#f2f3ff]/80 p-3.5 text-xs text-slate-700">
-              <div className="font-bold text-[#00236f]">Chính sách hủy & Nội quy sàn Nhà Xe Chí Tường:</div>
+              <div className="font-bold text-[#00236f]">Chính sách hoàn cọc & Bảo mật thông tin:</div>
               <p className="mt-1 leading-relaxed">
-                • Hủy trong <strong>1 giờ đầu</strong> sau khi đặt: hoàn <strong>100%</strong> cọc. • Hủy trước giờ nhận xe <strong>≥ 2 ngày</strong>: hoàn <strong>70%</strong> cọc. • Hủy sát giờ (&lt; 2 ngày): mất cọc (hoặc gửi Thương lượng hủy). • Định mức <strong>{vehicle.daily_km_limit} km/ngày</strong>, vượt {formatVND(vehicle.extra_km_fee)}/km.
+                • Hủy trong <strong>1 giờ đầu</strong> sau khi đặt: hoàn <strong>100%</strong> tiền cọc. • Hủy trước giờ nhận xe từ <strong>2 ngày trở lên</strong>: hoàn <strong>70%</strong> tiền cọc. • Hủy sát giờ: mất cọc hoặc gửi đề xuất thương lượng với chủ xe. • Số điện thoại hai bên và địa chỉ bãi xe chi tiết sẽ hiển thị ngay khi đơn được <strong>xác nhận tiền cọc</strong>.
               </p>
             </div>
           )}
@@ -579,7 +781,7 @@ export default function BookingModal({
             </button>
             <button
               type="submit"
-              disabled={submitting || !!quoteError}
+              disabled={submitting || !!quoteError || !!overlappingBusySlot}
               className="rounded-xl bg-emerald-600 px-5 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
             >
               {submitting

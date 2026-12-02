@@ -16,7 +16,7 @@ from app.models.entities import (
     Vehicle,
     VehicleWaitlist,
 )
-from app.models.enums import ContractStatus, ExtensionStatus
+from app.models.enums import ContractStatus, ExtensionStatus, RentalType
 from app.state_machine.booking_sm import SLOT_HOLDING_STATUSES
 
 
@@ -46,6 +46,7 @@ class ContractDAL(BaseDAL[RentalContract]):
                 selectinload(RentalContract.state_logs),
                 selectinload(RentalContract.extensions),
                 selectinload(RentalContract.reviews),
+                selectinload(RentalContract.incidents),
             )
             .where(RentalContract.id == contract_id)
         )
@@ -64,6 +65,7 @@ class ContractDAL(BaseDAL[RentalContract]):
                 selectinload(RentalContract.state_logs),
                 selectinload(RentalContract.extensions),
                 selectinload(RentalContract.reviews),
+                selectinload(RentalContract.incidents),
             )
         )
         conditions = []
@@ -99,15 +101,90 @@ class ContractDAL(BaseDAL[RentalContract]):
         end_dt: datetime,
         exclude_contract_id: Optional[int] = None,
     ) -> bool:
-        stmt = select(func.count(RentalContract.id)).where(
-            RentalContract.vehicle_id == vehicle_id,
-            RentalContract.status.in_(list(SLOT_HOLDING_STATUSES)),
-            self._overlap_time_clause(start_dt, end_dt),
+        return (
+            self.find_overlapping_active_contract(
+                vehicle_id=vehicle_id,
+                start_dt=start_dt,
+                end_dt=end_dt,
+                exclude_contract_id=exclude_contract_id,
+            )
+            is not None
+        )
+
+    def find_overlapping_active_contract(
+        self,
+        vehicle_id: int,
+        start_dt: datetime,
+        end_dt: datetime,
+        exclude_contract_id: Optional[int] = None,
+    ) -> Optional[RentalContract]:
+        stmt = (
+            select(RentalContract)
+            .where(
+                RentalContract.vehicle_id == vehicle_id,
+                RentalContract.status.in_(list(SLOT_HOLDING_STATUSES)),
+                self._overlap_time_clause(start_dt, end_dt),
+            )
+            .limit(1)
         )
         if exclude_contract_id is not None:
             stmt = stmt.where(RentalContract.id != exclude_contract_id)
-        count = self.db.execute(stmt).scalar_one()
-        return count > 0
+        return self.db.execute(stmt).scalar_one_or_none()
+
+    def find_overlapping_customer_contract(
+        self,
+        *,
+        customer_phone: Optional[str],
+        customer_id: Optional[int],
+        start_dt: datetime,
+        end_dt: datetime,
+        exclude_contract_id: Optional[int] = None,
+    ) -> Optional[RentalContract]:
+        """Chặn cùng 1 khách hàng đặt / lái 2 xe khác nhau chạy cùng một khung giờ."""
+        identity_clauses = []
+        if customer_id is not None:
+            identity_clauses.append(RentalContract.customer_id == customer_id)
+        if customer_phone and customer_phone.strip():
+            identity_clauses.append(Customer.phone == customer_phone.strip())
+        if not identity_clauses:
+            return None
+
+        stmt = (
+            select(RentalContract)
+            .join(Customer, Customer.id == RentalContract.customer_id)
+            .where(
+                or_(*identity_clauses),
+                RentalContract.status.in_(list(SLOT_HOLDING_STATUSES)),
+                self._overlap_time_clause(start_dt, end_dt),
+            )
+            .limit(1)
+        )
+        if exclude_contract_id is not None:
+            stmt = stmt.where(RentalContract.id != exclude_contract_id)
+        return self.db.execute(stmt).scalar_one_or_none()
+
+    def find_overlapping_driver_chauffeur_contract(
+        self,
+        driver_id: int,
+        start_dt: datetime,
+        end_dt: datetime,
+        exclude_contract_id: Optional[int] = None,
+    ) -> Optional[RentalContract]:
+        """Chặn cùng 1 tài xế đối tác nhận lái 2 xe có tài xế trùng cùng khung giờ."""
+        stmt = (
+            select(RentalContract)
+            .join(Vehicle, Vehicle.id == RentalContract.vehicle_id)
+            .where(
+                Vehicle.driver_id == driver_id,
+                RentalContract.rental_type == RentalType.WITH_DRIVER,
+                RentalContract.status.in_(list(SLOT_HOLDING_STATUSES)),
+                self._overlap_time_clause(start_dt, end_dt),
+            )
+            .limit(1)
+        )
+        if exclude_contract_id is not None:
+            stmt = stmt.where(RentalContract.id != exclude_contract_id)
+        return self.db.execute(stmt).scalar_one_or_none()
 
     def list_overlapping_requested_contracts(
         self,

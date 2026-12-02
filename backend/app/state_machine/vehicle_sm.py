@@ -2,15 +2,24 @@ from enum import Enum
 from typing import Dict, Optional, Tuple
 
 from app.models.entities import Vehicle, VehicleStateLog
-from app.models.enums import VehicleStatus
+from app.models.enums import VEHICLE_STATUS_VI, VehicleStatus
 
 
 class VehicleTrigger(str, Enum):
-    START_RENTAL = "START_RENTAL"                         # Rảnh -> Đang thuê
-    SEND_TO_MAINTENANCE = "SEND_TO_MAINTENANCE"           # Rảnh -> Bảo trì
-    RETURN_GOOD = "RETURN_GOOD"                           # Đang thuê -> Rảnh
-    RETURN_NEED_MAINTENANCE = "RETURN_NEED_MAINTENANCE"   # Đang thuê -> Bảo trì
-    FINISH_MAINTENANCE = "FINISH_MAINTENANCE"             # Bảo trì -> Rảnh
+    START_RENTAL = "START_RENTAL"                         # Sẵn sàng -> Đang cho thuê
+    SEND_TO_MAINTENANCE = "SEND_TO_MAINTENANCE"           # Sẵn sàng -> Đang bảo dưỡng
+    RETURN_GOOD = "RETURN_GOOD"                           # Đang cho thuê -> Sẵn sàng
+    RETURN_NEED_MAINTENANCE = "RETURN_NEED_MAINTENANCE"   # Đang cho thuê -> Đang bảo dưỡng
+    FINISH_MAINTENANCE = "FINISH_MAINTENANCE"             # Đang bảo dưỡng -> Sẵn sàng
+
+
+VEHICLE_TRIGGER_VI: Dict[VehicleTrigger, str] = {
+    VehicleTrigger.START_RENTAL: "Giao xe cho khách",
+    VehicleTrigger.SEND_TO_MAINTENANCE: "Đưa xe đi bảo dưỡng",
+    VehicleTrigger.RETURN_GOOD: "Nhận lại xe bình thường",
+    VehicleTrigger.RETURN_NEED_MAINTENANCE: "Nhận lại xe và đưa đi bảo dưỡng",
+    VehicleTrigger.FINISH_MAINTENANCE: "Hoàn tất bảo dưỡng",
+}
 
 
 class InvalidStateTransitionError(ValueError):
@@ -18,10 +27,16 @@ class InvalidStateTransitionError(ValueError):
 
     def __init__(self, current_state: VehicleStatus, trigger: VehicleTrigger):
         allowed = VehicleStateMachine.get_allowed_triggers(current_state)
-        allowed_str = ", ".join(t.value for t in allowed) if allowed else "Không có"
+        cur_vi = VEHICLE_STATUS_VI.get(current_state.value, current_state.value)
+        trig_vi = VEHICLE_TRIGGER_VI.get(trigger, trigger.value)
+        allowed_str = (
+            ", ".join(VEHICLE_TRIGGER_VI.get(t, t.value) for t in allowed)
+            if allowed
+            else "Không có"
+        )
         super().__init__(
-            f"Chuyển trạng thái xe không hợp lệ: Xe đang ở trạng thái '{current_state.value}', "
-            f"không thể thực hiện '{trigger.value}'. Các thao tác hợp lệ hiện tại: [{allowed_str}]."
+            f"Không thể thực hiện '{trig_vi}' vì xe đang ở trạng thái '{cur_vi}'. "
+            f"Thao tác phù hợp lúc này: {allowed_str}."
         )
         self.current_state = current_state
         self.trigger = trigger

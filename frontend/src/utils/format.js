@@ -26,19 +26,44 @@ export const formatDateTime = (dtStr) => {
   });
 };
 
+/**
+ * Chuẩn hóa tên xe hiển thị: nếu dòng xe đã chứa sẵn hãng xe (VD: brand="Mazda", model="Mazda 3"
+ * hoặc brand="Xe Tăng", model="Xe tăng") thì tự động khử phần trùng để không bao giờ hiện "Mazda Mazda 3".
+ */
+export const formatVehicleName = (brand, model, year) => {
+  const b = String(brand || "").trim();
+  const m = String(model || "").trim();
+  let combined = "";
+  if (b && m) {
+    const bLow = b.toLowerCase();
+    const mLow = m.toLowerCase();
+    if (mLow === bLow) {
+      combined = b;
+    } else if (mLow.startsWith(bLow + " ") || mLow.startsWith(bLow + "-")) {
+      combined = m;
+    } else {
+      combined = `${b} ${m}`;
+    }
+  } else {
+    combined = b || m || "Phương tiện";
+  }
+  const cleanTitle = combined.charAt(0).toUpperCase() + combined.slice(1);
+  return year ? `${cleanTitle} ${year}` : cleanTitle;
+};
+
 export const STATUS_META = {
   AVAILABLE: {
-    label: "Rảnh",
+    label: "Sẵn sàng",
     badge: "bg-emerald-100 text-emerald-800 border-emerald-200",
     dot: "bg-emerald-500",
   },
   RENTED: {
-    label: "Đang thuê",
+    label: "Đang cho thuê",
     badge: "bg-blue-100 text-blue-800 border-blue-200",
     dot: "bg-blue-500",
   },
   MAINTENANCE: {
-    label: "Bảo trì",
+    label: "Đang bảo dưỡng",
     badge: "bg-amber-100 text-amber-800 border-amber-200",
     dot: "bg-amber-500",
   },
@@ -50,50 +75,50 @@ export const LISTING_STATUS_META = {
     cls: "bg-slate-100 text-slate-700 border-slate-300",
   },
   PENDING_REVIEW: {
-    label: "Chờ Admin duyệt",
+    label: "Chờ duyệt đăng xe",
     cls: "bg-amber-100 text-amber-800 border-amber-300",
   },
   APPROVED: {
-    label: "Đang hiển thị trên sàn",
+    label: "Đang mở nhận khách",
     cls: "bg-emerald-100 text-emerald-800 border-emerald-200",
   },
   REJECTED: {
-    label: "Từ chối duyệt",
+    label: "Cần chỉnh sửa lại",
     cls: "bg-rose-100 text-rose-800 border-rose-200",
   },
   PAUSED: {
-    label: "Đang tạm ẩn",
+    label: "Tạm ngừng nhận khách",
     cls: "bg-slate-200 text-slate-700 border-slate-300",
   },
 };
 
 export const LICENSE_STATUS_META = {
   UNSUBMITTED: {
-    label: "Chưa gửi xác thực",
+    label: "Chưa gửi bằng lái",
     cls: "bg-slate-100 text-slate-700 border-slate-300",
   },
   PENDING: {
-    label: "Chờ Admin duyệt",
+    label: "Đang chờ duyệt",
     cls: "bg-amber-100 text-amber-800 border-amber-300",
   },
   VERIFIED: {
-    label: "Đã xác thực GPLX ✓",
+    label: "Đã xác thực bằng lái ✓",
     cls: "bg-emerald-100 text-emerald-800 border-emerald-200",
   },
   REJECTED: {
-    label: "Bị từ chối",
+    label: "Cần gửi lại ảnh rõ hơn",
     cls: "bg-rose-100 text-rose-800 border-rose-200",
   },
 };
 
 export const LICENSE_CLASS_OPTIONS_2024 = [
-  { value: "B_AUTO", label: "Hạng B — Chỉ số tự động (đến 08 chỗ không kể ghế lái)" },
+  { value: "B_AUTO", label: "Hạng B — Chỉ lái số tự động (đến 08 chỗ không kể ghế lái)" },
   { value: "B", label: "Hạng B — Số sàn & tự động (đến 08 chỗ không kể ghế lái)" },
-  { value: "C1", label: "Hạng C1 — Tải 3.5–7.5 tấn & xe hạng B" },
-  { value: "C", label: "Hạng C — Tải trên 7.5 tấn & xe hạng B, C1" },
-  { value: "D1", label: "Hạng D1 — Chở người trên 08 đến 16 chỗ" },
-  { value: "D2", label: "Hạng D2 — Chở người trên 16 đến 29 chỗ" },
-  { value: "D", label: "Hạng D — Chở người trên 29 chỗ" },
+  { value: "C1", label: "Hạng C1 — Xe tải 3.5–7.5 tấn & các xe hạng B" },
+  { value: "C", label: "Hạng C — Xe tải trên 7.5 tấn & các xe hạng B, C1" },
+  { value: "D1", label: "Hạng D1 — Xe chở người trên 08 đến 16 chỗ" },
+  { value: "D2", label: "Hạng D2 — Xe chở người trên 16 đến 29 chỗ" },
+  { value: "D", label: "Hạng D — Xe chở người trên 29 chỗ" },
 ];
 
 export const CONTRACT_STATUS_META = {
@@ -102,19 +127,19 @@ export const CONTRACT_STATUS_META = {
     cls: "bg-purple-100 text-purple-800 border-purple-200",
   },
   AWAITING_DEPOSIT: {
-    label: "Chờ chuyển cọc",
+    label: "Chờ chuyển tiền cọc",
     cls: "bg-amber-100 text-amber-800 border-amber-200",
   },
   DEPOSIT_SUBMITTED: {
-    label: "Chờ đối soát cọc",
+    label: "Chờ xác nhận cọc",
     cls: "bg-sky-100 text-sky-800 border-sky-200",
   },
   CONFIRMED: {
-    label: "Đã giữ lịch • Chờ giao xe",
+    label: "Đã giữ lịch • Chờ nhận xe",
     cls: "bg-blue-100 text-blue-800 border-blue-200",
   },
   PENDING_HANDOVER: {
-    label: "Chờ nhận xe",
+    label: "Đã giữ lịch • Chờ nhận xe",
     cls: "bg-blue-100 text-blue-800 border-blue-200",
   },
   NEGOTIATING_CANCEL: {
@@ -122,23 +147,23 @@ export const CONTRACT_STATUS_META = {
     cls: "bg-orange-100 text-orange-800 border-orange-200",
   },
   ACTIVE: {
-    label: "Đang chạy",
+    label: "Đang trong chuyến đi",
     cls: "bg-indigo-100 text-[#00236f] border-indigo-200",
   },
   COMPLETED: {
-    label: "Đã hoàn tất",
+    label: "Đã hoàn thành chuyến",
     cls: "bg-emerald-100 text-emerald-800 border-emerald-200",
   },
   CANCELLED: {
-    label: "Đã hủy",
+    label: "Đã hủy chuyến",
     cls: "bg-rose-100 text-rose-800 border-rose-200",
   },
   EXPIRED: {
-    label: "Hết hạn tự động",
+    label: "Quá hạn giữ đơn",
     cls: "bg-slate-200 text-slate-700 border-slate-300",
   },
   REJECTED: {
-    label: "Bị từ chối",
+    label: "Chủ xe từ chối",
     cls: "bg-red-100 text-red-800 border-red-200",
   },
 };
@@ -146,4 +171,85 @@ export const CONTRACT_STATUS_META = {
 export const RENTAL_TYPE_LABEL = {
   SELF_DRIVE: "Tự lái",
   WITH_DRIVER: "Có tài xế",
+};
+
+export const CHAUFFEUR_PACKAGE_OPTIONS = [
+  {
+    value: "CITY_DAILY",
+    label: "Nội thành trọn gói theo ngày",
+    hint: "Phù hợp đi công tác, cưới hỏi, di chuyển linh hoạt trong thành phố cả ngày",
+  },
+  {
+    value: "CITY_HOURLY",
+    label: "Nội thành tính theo giờ (tối thiểu 4 giờ)",
+    hint: "Tiết kiệm khi chỉ cần đưa đón sân bay, gặp đối tác vài tiếng trong ngày",
+  },
+  {
+    value: "INTERCITY_KM",
+    label: "Liên tỉnh tính theo số km lộ trình",
+    hint: "Tính cước minh bạch theo quãng đường dự kiến đi tỉnh",
+  },
+  {
+    value: "INTERCITY_TRIP",
+    label: "Liên tỉnh trọn gói theo chuyến",
+    hint: "Trọn gói xe và tài xế phục vụ xuyên suốt hành trình đi tỉnh nhiều điểm",
+  },
+];
+
+export const CHAUFFEUR_PACKAGE_LABEL = {
+  NONE: "Tự lái",
+  CITY_HOURLY: "Nội thành theo giờ",
+  CITY_DAILY: "Nội thành theo ngày",
+  INTERCITY_KM: "Liên tỉnh theo km",
+  INTERCITY_TRIP: "Liên tỉnh trọn gói chuyến",
+};
+
+export const INCIDENT_TYPE_META = {
+  ACCIDENT: "Va chạm / trầy xước xe",
+  TRAFFIC_FINE: "Vi phạm giao thông / phạt nguội",
+  VEHICLE_BREAKDOWN: "Xe gặp sự cố kỹ thuật trên đường",
+  BILLING_DISPUTE: "Khiếu nại chi phí / tiền cọc",
+  OTHER: "Vấn đề phát sinh khác",
+};
+
+export const INCIDENT_STATUS_META = {
+  OPEN: {
+    label: "Mới gửi báo cáo",
+    cls: "bg-rose-100 text-rose-800 border-rose-200",
+  },
+  UNDER_REVIEW: {
+    label: "Đang xác minh",
+    cls: "bg-amber-100 text-amber-800 border-amber-200",
+  },
+  RESOLVED: {
+    label: "Đã có quyết định phân xử",
+    cls: "bg-emerald-100 text-emerald-800 border-emerald-200",
+  },
+  CLOSED: {
+    label: "Đã đóng hồ sơ",
+    cls: "bg-slate-200 text-slate-700 border-slate-300",
+  },
+};
+
+export const SEVERITY_META = {
+  LOW: { label: "Mức nhẹ", cls: "bg-slate-100 text-slate-700" },
+  MEDIUM: { label: "Trung bình", cls: "bg-amber-100 text-amber-800" },
+  HIGH: { label: "Nghiêm trọng", cls: "bg-rose-100 text-rose-800" },
+};
+
+export const ROLE_LABEL_VI = {
+  CUSTOMER: "Khách thuê",
+  DRIVER: "Chủ xe / Tài xế",
+  OWNER: "Chủ xe",
+  ADMIN: "Quản trị viên",
+  SYSTEM: "Hệ thống tự động",
+};
+
+export const VEHICLE_TRIGGER_LABEL_VI = {
+  INITIAL_REGISTER: "Đăng ký xe mới",
+  START_RENTAL: "Bàn giao xe cho khách",
+  SEND_TO_MAINTENANCE: "Đưa xe đi bảo dưỡng",
+  RETURN_GOOD: "Nhận lại xe bình thường",
+  RETURN_NEED_MAINTENANCE: "Nhận xe & chuyển bảo dưỡng",
+  FINISH_MAINTENANCE: "Hoàn tất bảo dưỡng",
 };

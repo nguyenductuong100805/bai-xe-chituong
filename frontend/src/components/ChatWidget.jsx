@@ -16,7 +16,7 @@ export default function ChatWidget() {
   const [messages, setMessages] = useState([
     {
       role: "model",
-      text: "Xin chào! Mình là Trợ lý AI của Nhà Xe Chí Tường. Bạn muốn hỏi về xe đang rảnh, giá thuê, thủ tục đặt cọc hay nội quy sàn ạ?",
+      text: "Xin chào! Mình là Trợ lý AI của Bãi Xe Chí Tường. Bạn muốn hỏi về xe đang rảnh, giá thuê, thủ tục đặt cọc hay quy định thuê xe ạ?",
     },
   ]);
   const endRef = useRef(null);
@@ -67,7 +67,7 @@ export default function ChatWidget() {
               </div>
               <div>
                 <div className="flex items-center gap-1 text-sm font-bold">
-                  Trợ lý Nhà Xe Chí Tường <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+                  Trợ lý Bãi Xe Chí Tường <Sparkles className="h-3.5 w-3.5 text-amber-300" />
                 </div>
                 <div className="text-[11px] text-[#dce1ff]">Tư vấn xe & nội quy 24/7</div>
               </div>

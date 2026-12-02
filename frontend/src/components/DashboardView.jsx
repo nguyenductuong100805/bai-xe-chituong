@@ -2,13 +2,22 @@ import {
   AlertTriangle,
   Car,
   CheckCircle2,
+  ClipboardCheck,
   Download,
+  Gavel,
   Navigation,
   RefreshCw,
+  ShieldCheck,
   Wallet,
   Zap,
 } from "lucide-react";
-import { RENTAL_TYPE_LABEL, formatDate, formatVND } from "../utils/format";
+import {
+  CONTRACT_STATUS_META,
+  RENTAL_TYPE_LABEL,
+  formatDate,
+  formatVND,
+  formatVehicleName,
+} from "../utils/format";
 
 export default function DashboardView({
   dashboard,
@@ -28,23 +37,33 @@ export default function DashboardView({
   const selfDriveCount = vehicles.filter((v) => v.rental_type === "SELF_DRIVE").length;
   const withDriverCount = vehicles.filter((v) => v.rental_type === "WITH_DRIVER").length;
 
-  // Nhóm công suất theo số chỗ (5 chỗ / 7 chỗ / 16 chỗ)
+  const statusCounts = dashboard?.contract_status_counts || {};
+  const waitingApprovalOrDeposit =
+    (statusCounts.REQUESTED || 0) +
+    (statusCounts.AWAITING_DEPOSIT || 0) +
+    (statusCounts.DEPOSIT_SUBMITTED || 0);
+  const confirmedWaitingHandover = statusCounts.CONFIRMED || 0;
+  const negotiatingCancel = statusCounts.NEGOTIATING_CANCEL || 0;
+  const cancelledOrExpired =
+    (statusCounts.CANCELLED || 0) +
+    (statusCounts.EXPIRED || 0) +
+    (statusCounts.REJECTED || 0);
+
   const segmentStats = [
     {
-      label: "Sedan / CUV 4-5 chỗ (Vios, CX-5, VF8)",
+      label: "Xe 4–5 chỗ đô thị & gia đình nhỏ",
       items: vehicles.filter((v) => v.seats <= 5),
     },
     {
-      label: "SUV / MPV Gia đình 7 chỗ (SantaFe, Carnival)",
+      label: "Xe 7 chỗ đa dụng gia đình",
       items: vehicles.filter((v) => v.seats === 7),
     },
     {
-      label: "Limousine / Thương mại 16 chỗ (Transit)",
+      label: "Xe du lịch 9–16 chỗ trở lên",
       items: vehicles.filter((v) => v.seats > 7),
     },
   ];
 
-  // Nhóm theo thành phố / trạm bãi
   const cityGroups = ["TP.HCM", "Hà Nội", "Đà Nẵng"].map((city) => {
     const list = vehicles.filter((v) => v.location_city === city);
     const avail = list.filter((v) => v.status === "AVAILABLE").length;
@@ -58,13 +77,13 @@ export default function DashboardView({
         <div>
           <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-emerald-600">
             <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
-            Trực tiếp thời gian thực • State Machine & ORM Active
+            Cập nhật trực tiếp theo thời gian thực
           </div>
           <h2 className="mt-1 text-2xl font-bold tracking-tight text-[#131b2e]">
-            Tổng quan Vận hành Đội xe
+            Tổng quan Vận hành Đội xe & Doanh thu
           </h2>
           <p className="text-sm text-[#444651]">
-            Giám sát trạng thái {totalVehicles} đầu xe, tiến độ điều phối tài xế và dòng tiền hợp đồng toàn chi nhánh.
+            Theo dõi tình trạng {totalVehicles} đầu xe, hồ sơ chờ duyệt, sự cố phát sinh và doanh thu toàn hệ thống.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
@@ -78,18 +97,18 @@ export default function DashboardView({
             onClick={() => onNavigate("CONTRACTS")}
             className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
           >
-            <Download className="h-3.5 w-3.5" /> Xem báo cáo HĐ
+            <Download className="h-3.5 w-3.5" /> Quản lý đơn đặt xe
           </button>
           <button
             onClick={onOpenNewBooking}
             className="flex items-center gap-1.5 rounded-xl bg-[#00236f] px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-[#1e3a8a]"
           >
-            <Zap className="h-3.5 w-3.5" /> Phân công / Tạo đơn nhanh
+            <Zap className="h-3.5 w-3.5" /> Tạo hợp đồng giao xe
           </button>
         </div>
       </div>
 
-      {/* 5 KPI Cards chuẩn AutoFleet Pro */}
+      {/* 5 Thẻ chỉ số chính */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
         <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs">
           <div className="flex items-center justify-between">
@@ -112,7 +131,7 @@ export default function DashboardView({
         <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-              Xe đang lăn bánh
+              Xe đang phục vụ khách
             </span>
             <span className="rounded-lg bg-cyan-50 p-2 text-[#00687a]">
               <Navigation className="h-4 w-4" />
@@ -123,9 +142,9 @@ export default function DashboardView({
             <span className="text-xs font-medium text-slate-500">/ {totalVehicles}</span>
           </div>
           <div className="mt-3 flex items-center justify-between text-xs">
-            <span className="text-slate-500">Tỷ lệ lấp đầy</span>
+            <span className="text-slate-500">Tỷ lệ khai thác</span>
             <span className="rounded-full bg-[#acedff] px-2 py-0.5 text-[11px] font-bold text-[#004e5c]">
-              {utilizationPct}% khai thác
+              {utilizationPct}% công suất
             </span>
           </div>
         </div>
@@ -133,7 +152,7 @@ export default function DashboardView({
         <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-              Xe sẵn sàng tại bãi
+              Xe sẵn sàng đón khách
             </span>
             <span className="rounded-lg bg-emerald-50 p-2 text-emerald-600">
               <CheckCircle2 className="h-4 w-4" />
@@ -141,15 +160,15 @@ export default function DashboardView({
           </div>
           <div className="mt-2 flex items-baseline gap-1.5">
             <span className="text-3xl font-extrabold text-emerald-700">{availableCount}</span>
-            <span className="text-xs font-medium text-slate-500">xe rảnh</span>
+            <span className="text-xs font-medium text-slate-500">xe trống</span>
           </div>
-          <p className="mt-3 text-xs text-slate-500">Sẵn sàng nhận hợp đồng mới</p>
+          <p className="mt-3 text-xs text-slate-500">Sẵn sàng nhận lịch đặt mới</p>
         </div>
 
         <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-              Cần xử lý & Bảo trì
+              Xe đang bảo dưỡng
             </span>
             <span className="rounded-lg bg-rose-50 p-2 text-rose-600">
               <AlertTriangle className="h-4 w-4" />
@@ -159,17 +178,17 @@ export default function DashboardView({
             <span className="text-3xl font-extrabold text-rose-600">
               {String(maintCount).padStart(2, "0")}
             </span>
-            <span className="text-xs font-medium text-slate-500">xe bảo dưỡng</span>
+            <span className="text-xs font-medium text-slate-500">xe tại xưởng</span>
           </div>
           <p className="mt-3 text-xs font-medium text-rose-600">
-            Khóa xuất bến bởi State Machine
+            Tạm ngưng nhận chuyến để bảo dưỡng
           </p>
         </div>
 
         <div className="rounded-2xl bg-gradient-to-br from-[#00236f] to-[#1e3a8a] p-5 text-white shadow-md">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-bold uppercase tracking-wider text-[#90a8ff]">
-              Doanh thu đã chốt
+              Tổng doanh thu hoàn thành
             </span>
             <span className="rounded-lg bg-white/10 p-2 text-white">
               <Wallet className="h-4 w-4" />
@@ -179,8 +198,91 @@ export default function DashboardView({
             {formatVND(dashboard?.total_revenue || 0)}
           </div>
           <div className="mt-3 flex items-center justify-between text-xs text-[#dce1ff]">
-            <span>{dashboard?.completed_contracts || 0} HĐ hoàn tất</span>
-            <span>Phí PS: {formatVND(dashboard?.total_extra_fees || 0)}</span>
+            <span>{dashboard?.completed_contracts || 0} chuyến xong</span>
+            <span>Phí sàn: {formatVND(dashboard?.total_platform_fees || 0)}</span>
+          </div>
+        </div>
+      </div>
+
+      {/* Hàng thống kê theo đầy đủ trạng thái đơn mới & Hàng chờ kiểm duyệt (Giai đoạn 3.3) */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs">
+          <h3 className="flex items-center gap-2 text-sm font-bold text-[#131b2e]">
+            <ClipboardCheck className="h-4 w-4 text-[#00236f]" />
+            Thống kê đơn đặt xe theo từng bước xử lý
+          </h3>
+          <div className="mt-3 grid grid-cols-2 gap-2.5 text-xs sm:grid-cols-3">
+            <div className="rounded-xl bg-amber-50 p-3">
+              <div className="text-amber-800">Chờ duyệt / Chờ cọc</div>
+              <div className="mt-1 text-xl font-extrabold text-amber-900">{waitingApprovalOrDeposit}</div>
+            </div>
+            <div className="rounded-xl bg-blue-50 p-3">
+              <div className="text-blue-800">Đã giữ lịch chờ giao</div>
+              <div className="mt-1 text-xl font-extrabold text-blue-900">{confirmedWaitingHandover}</div>
+            </div>
+            <div className="rounded-xl bg-indigo-50 p-3">
+              <div className="text-[#00236f]">Đang trong chuyến</div>
+              <div className="mt-1 text-xl font-extrabold text-[#00236f]">{dashboard?.active_contracts || 0}</div>
+            </div>
+            <div className="rounded-xl bg-orange-50 p-3">
+              <div className="text-orange-800">Thương lượng hủy</div>
+              <div className="mt-1 text-xl font-extrabold text-orange-900">{negotiatingCancel}</div>
+            </div>
+            <div className="rounded-xl bg-emerald-50 p-3">
+              <div className="text-emerald-800">Đã hoàn thành</div>
+              <div className="mt-1 text-xl font-extrabold text-emerald-900">{dashboard?.completed_contracts || 0}</div>
+            </div>
+            <div className="rounded-xl bg-slate-100 p-3">
+              <div className="text-slate-600">Đã hủy / Quá hạn</div>
+              <div className="mt-1 text-xl font-extrabold text-slate-800">{cancelledOrExpired}</div>
+            </div>
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs">
+          <h3 className="flex items-center gap-2 text-sm font-bold text-[#131b2e]">
+            <ShieldCheck className="h-4 w-4 text-emerald-600" />
+            Hồ sơ cần Ban quản trị kiểm duyệt & phân xử
+          </h3>
+          <div className="mt-3 grid grid-cols-1 gap-2.5 text-xs sm:grid-cols-3">
+            <button
+              type="button"
+              onClick={() => onNavigate("DRIVERS")}
+              className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 text-left hover:bg-amber-100/70"
+            >
+              <div className="font-semibold text-amber-900">Bằng lái chờ duyệt</div>
+              <div className="mt-1 text-2xl font-extrabold text-amber-800">
+                {dashboard?.pending_license_count || 0}
+              </div>
+              <div className="mt-1 text-[11px] text-amber-700">Bấm để kiểm tra & duyệt →</div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigate("FLEET")}
+              className="rounded-xl border border-sky-200 bg-sky-50/70 p-3.5 text-left hover:bg-sky-100/70"
+            >
+              <div className="font-semibold text-sky-900">Xe mới chờ duyệt</div>
+              <div className="mt-1 text-2xl font-extrabold text-sky-800">
+                {dashboard?.pending_vehicle_count || 0}
+              </div>
+              <div className="mt-1 text-[11px] text-sky-700">Bấm để mở duyệt xe →</div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigate("INCIDENTS")}
+              className="rounded-xl border border-rose-200 bg-rose-50/70 p-3.5 text-left hover:bg-rose-100/70"
+            >
+              <div className="flex items-center justify-between font-semibold text-rose-900">
+                <span>Sự cố & Khiếu nại</span>
+                <Gavel className="h-3.5 w-3.5" />
+              </div>
+              <div className="mt-1 text-2xl font-extrabold text-rose-700">
+                {dashboard?.open_incidents_count || 0}
+              </div>
+              <div className="mt-1 text-[11px] text-rose-700">Bấm để vào phân xử →</div>
+            </button>
           </div>
         </div>
       </div>
@@ -191,10 +293,10 @@ export default function DashboardView({
           <div className="flex items-center justify-between">
             <div>
               <h3 className="text-base font-bold text-[#131b2e]">
-                Công suất khai thác theo Phân khúc Xe
+                Tỷ lệ khai thác theo Nhóm chỗ ngồi
               </h3>
               <p className="text-xs text-slate-500">
-                Tỷ trọng xe đang lăn bánh thực tế trên tổng quy mô từng dòng xe
+                Số lượng xe đang phục vụ khách trên tổng số xe từng phân khúc
               </p>
             </div>
             <button
@@ -232,7 +334,7 @@ export default function DashboardView({
 
         <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs">
           <h3 className="text-base font-bold text-[#131b2e]">Phân bổ xe theo Khu vực</h3>
-          <p className="text-xs text-slate-500">Sức chứa & lượng xe sẵn sàng nhận khách</p>
+          <p className="text-xs text-slate-500">Số lượng xe sẵn sàng đón khách tại từng thành phố</p>
 
           <div className="mt-4 space-y-3">
             {cityGroups.map((g) => (
@@ -259,15 +361,15 @@ export default function DashboardView({
         </div>
       </div>
 
-      {/* Bảng Lịch Bàn giao & Tiếp nhận Xe */}
+      {/* Bảng Đơn đặt xe & Giao nhận Gần Đây */}
       <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-base font-bold text-[#131b2e]">
-              Lịch Bàn giao & Tiếp nhận Xe Gần Đây
+              Đơn đặt xe & Lịch giao nhận gần đây
             </h3>
             <p className="text-xs text-slate-500">
-              Theo dõi lịch hẹn khách nhận xe và xe trả về bãi theo hợp đồng thực tế
+              Hiển thị chính xác trạng thái hiện tại của từng đơn thuê xe
             </p>
           </div>
           <button
@@ -282,11 +384,11 @@ export default function DashboardView({
           <table className="w-full text-left text-[13px]">
             <thead className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-bold uppercase tracking-wider text-slate-500">
               <tr>
-                <th className="px-4 py-3">Mã đơn & Hợp đồng</th>
+                <th className="px-4 py-3">Mã đơn</th>
                 <th className="px-4 py-3">Khách hàng</th>
                 <th className="px-4 py-3">Phương tiện & Biển số</th>
                 <th className="px-4 py-3">Hình thức</th>
-                <th className="px-4 py-3">Thời hạn thuê</th>
+                <th className="px-4 py-3">Thời gian thuê</th>
                 <th className="px-4 py-3">Trạng thái</th>
                 <th className="px-4 py-3 text-right">Thao tác</th>
               </tr>
@@ -294,6 +396,10 @@ export default function DashboardView({
             <tbody className="divide-y divide-slate-100">
               {contracts.slice(0, 6).map((c) => {
                 const isActive = c.status === "ACTIVE";
+                const stMeta = CONTRACT_STATUS_META[c.status] || {
+                  label: "Đang xử lý",
+                  cls: "bg-slate-100 text-slate-700 border-slate-200",
+                };
                 return (
                   <tr key={c.id} className="hover:bg-[#f2f3ff]/50">
                     <td className="px-4 py-3 font-mono text-xs font-bold text-[#00236f]">
@@ -305,15 +411,15 @@ export default function DashboardView({
                     </td>
                     <td className="px-4 py-3">
                       <div className="font-semibold text-slate-900">
-                        {c.vehicle?.brand} {c.vehicle?.model}
+                        {formatVehicleName(c.vehicle?.brand, c.vehicle?.model)}
                       </div>
-                      <div className="font-mono text-xs text-slate-500">
+                      <div className="whitespace-nowrap font-mono text-xs text-slate-500">
                         {c.vehicle?.license_plate}
                       </div>
                     </td>
                     <td className="px-4 py-3">
                       <span
-                        className={`rounded-lg px-2 py-1 text-xs font-semibold ${
+                        className={`inline-block whitespace-nowrap rounded-lg px-2 py-1 text-xs font-semibold ${
                           c.rental_type === "WITH_DRIVER"
                             ? "bg-[#acedff] text-[#004e5c]"
                             : "bg-slate-100 text-slate-700"
@@ -322,21 +428,13 @@ export default function DashboardView({
                         {RENTAL_TYPE_LABEL[c.rental_type]}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-xs text-slate-600">
+                    <td className="whitespace-nowrap px-4 py-3 text-xs text-slate-600">
                       {formatDate(c.start_date)} → {formatDate(c.expected_end_date)}
                     </td>
                     <td className="px-4 py-3">
-                      {isActive ? (
-                        <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-700">
-                          <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
-                          Đang thực hiện
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">
-                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                          Đã hoàn tất
-                        </span>
-                      )}
+                      <span className={`inline-flex items-center whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-semibold ${stMeta.cls}`}>
+                        {stMeta.label}
+                      </span>
                     </td>
                     <td className="px-4 py-3 text-right">
                       {isActive ? (
@@ -347,7 +445,7 @@ export default function DashboardView({
                           Nghiệm thu & Trả xe
                         </button>
                       ) : (
-                        <span className="text-xs font-medium text-slate-400">
+                        <span className="text-xs font-medium text-slate-500">
                           {formatVND(c.total_amount)}
                         </span>
                       )}

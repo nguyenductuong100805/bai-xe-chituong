@@ -9,7 +9,7 @@ from app.core.database import transaction_scope
 from app.dal.notification_dal import NotificationDAL
 from app.dal.vehicle_dal import VehicleDAL
 from app.models.entities import MaintenanceRecord, Review, Vehicle, VehicleStateLog
-from app.models.enums import ListingStatus, RentalType, VehicleStatus
+from app.models.enums import LISTING_STATUS_VI, ListingStatus, RentalType, VehicleStatus
 from app.schemas.schemas import (
     FinishMaintenanceRequest,
     MaintenanceRequest,
@@ -85,6 +85,16 @@ class VehicleService:
             save_as_draft = bool(data.pop("save_as_draft", False))
             created_by_role = (data.pop("created_by_role", None) or "").upper()
 
+            # Tránh ghép trùng hãng xe vào dòng xe (VD: brand="Mazda", model="Mazda 3" -> model="3")
+            clean_brand = (data.get("brand") or "").strip()
+            clean_model = (data.get("model") or "").strip()
+            if clean_brand and clean_model.lower().startswith(clean_brand.lower() + " "):
+                stripped = clean_model[len(clean_brand) :].strip()
+                if stripped:
+                    clean_model = stripped
+            data["brand"] = clean_brand
+            data["model"] = clean_model
+
             data["gallery_images"] = json.dumps(gallery)
             if not data.get("image_url") and gallery:
                 data["image_url"] = gallery[0]
@@ -111,7 +121,7 @@ class VehicleService:
                     from_status=VehicleStatus.AVAILABLE,
                     to_status=VehicleStatus.AVAILABLE,
                     trigger="INITIAL_REGISTER",
-                    note=f"Đăng ký xe mới (listing_status={init_listing.value})",
+                    note=f"Đăng ký xe mới lên hệ thống ({LISTING_STATUS_VI.get(init_listing.value, 'Mới tạo')})",
                 )
             )
 
@@ -190,21 +200,21 @@ class VehicleService:
                     if vehicle.listing_status != ListingStatus.APPROVED:
                         raise HTTPException(
                             status_code=409,
-                            detail="Chỉ xe đã được duyệt (APPROVED) mới có thể tạm ẩn.",
+                            detail="Chỉ những xe đã được duyệt mở cho thuê mới có thể tạm ngừng nhận khách.",
                         )
                     vehicle.listing_status = ListingStatus.PAUSED
                 elif act == "RESUME":
                     if vehicle.listing_status != ListingStatus.PAUSED:
                         raise HTTPException(
                             status_code=409,
-                            detail="Chỉ xe đang tạm ẩn (PAUSED) mới có thể mở nhận khách lại ngay.",
+                            detail="Chỉ những xe đang tạm ngừng mới có thể bật nhận khách trở lại.",
                         )
                     vehicle.listing_status = ListingStatus.APPROVED
                 elif act == "SUBMIT_REVIEW":
                     if vehicle.listing_status not in (ListingStatus.DRAFT, ListingStatus.REJECTED):
                         raise HTTPException(
                             status_code=409,
-                            detail="Chỉ xe ở trạng thái Nháp hoặc Bị từ chối mới cần gửi duyệt lại.",
+                            detail="Chỉ xe đang lưu nháp hoặc cần chỉnh sửa lại mới cần gửi duyệt.",
                         )
                     vehicle.listing_status = ListingStatus.PENDING_REVIEW
                     vehicle.listing_reject_reason = None
@@ -218,7 +228,7 @@ class VehicleService:
                 else:
                     raise HTTPException(
                         status_code=400,
-                        detail="Hành động listing không hợp lệ (PAUSE | RESUME | SUBMIT_REVIEW).",
+                        detail="Thao tác cập nhật trạng thái nhận khách không hợp lệ.",
                     )
 
             return self.vehicle_dal.update(vehicle)
@@ -231,7 +241,9 @@ class VehicleService:
             review = Review(
                 vehicle_id=vehicle_id,
                 reviewer_role="CUSTOMER",
-                author_name=payload.author_name,
+                author_name=payload.author_name or "Khách hàng",
+                author_username=payload.author_username,
+                author_avatar_url=payload.author_avatar_url,
                 rating=payload.rating,
                 comment=payload.comment,
             )

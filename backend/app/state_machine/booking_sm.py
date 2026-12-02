@@ -2,7 +2,7 @@ from enum import Enum
 from typing import Dict, Optional, Set, Tuple
 
 from app.models.entities import ContractStateLog, RentalContract
-from app.models.enums import ContractStatus
+from app.models.enums import CONTRACT_STATUS_VI, ContractStatus
 
 
 class BookingTrigger(str, Enum):
@@ -40,15 +40,38 @@ TERMINAL_STATUSES: Set[ContractStatus] = {
 }
 
 
+BOOKING_TRIGGER_VI: Dict[BookingTrigger, str] = {
+    BookingTrigger.APPROVE_REQUEST: "Duyệt yêu cầu thuê xe",
+    BookingTrigger.REJECT_REQUEST: "Từ chối yêu cầu thuê xe",
+    BookingTrigger.EXPIRE_REQUEST: "Hết hạn chờ duyệt",
+    BookingTrigger.SUBMIT_DEPOSIT: "Gửi biên lai chuyển cọc",
+    BookingTrigger.EXPIRE_DEPOSIT: "Hết hạn chuyển tiền cọc",
+    BookingTrigger.CONFIRM_DEPOSIT: "Xác nhận đã nhận tiền cọc",
+    BookingTrigger.REJECT_DEPOSIT: "Từ chối biên lai cọc",
+    BookingTrigger.REQUEST_NEGOTIATION: "Gửi thương lượng hủy chuyến",
+    BookingTrigger.REJECT_NEGOTIATION: "Từ chối thương lượng hủy",
+    BookingTrigger.ACCEPT_NEGOTIATION: "Đồng ý thương lượng hoàn cọc",
+    BookingTrigger.CANCEL_IMMEDIATE: "Hủy chuyến",
+    BookingTrigger.START_TRIP: "Xác nhận bàn giao xe",
+    BookingTrigger.COMPLETE_TRIP: "Nghiệm thu trả xe",
+}
+
+
 class InvalidBookingTransitionError(ValueError):
     """Lỗi nghiệp vụ khi chuyển trạng thái đơn đặt xe sai quy tắc (map ra HTTP 409 Conflict)."""
 
     def __init__(self, current_state: ContractStatus, trigger: BookingTrigger):
         allowed = BookingStateMachine.get_allowed_triggers(current_state)
-        allowed_str = ", ".join(t.value for t in allowed) if allowed else "Không có (trạng thái kết thúc)"
+        cur_vi = CONTRACT_STATUS_VI.get(current_state.value, current_state.value)
+        trig_vi = BOOKING_TRIGGER_VI.get(trigger, trigger.value)
+        allowed_str = (
+            ", ".join(BOOKING_TRIGGER_VI.get(t, t.value) for t in allowed)
+            if allowed
+            else "Không còn thao tác tiếp theo (đơn đã kết thúc)"
+        )
         super().__init__(
-            f"Chuyển trạng thái đơn không hợp lệ: Đơn đang ở '{current_state.value}', "
-            f"không thể thực hiện '{trigger.value}'. Các thao tác hợp lệ: [{allowed_str}]."
+            f"Chưa thể thực hiện '{trig_vi}' vì đơn đặt xe đang ở bước '{cur_vi}'. "
+            f"Các thao tác hợp lệ lúc này: {allowed_str}."
         )
         self.current_state = current_state
         self.trigger = trigger

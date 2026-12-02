@@ -123,7 +123,7 @@ export default function ReturnCheckoutModal({ contract, onClose, onSuccess }) {
               </strong>
             </div>
             <div>
-              Odo lúc giao: <strong className="text-slate-900">{contract.handover_odometer.toLocaleString()} km</strong>
+              Số km lúc giao: <strong className="text-slate-900">{contract.handover_odometer.toLocaleString()} km</strong>
             </div>
             <div>
               Xăng lúc giao: <strong className="text-slate-900">{contract.handover_fuel_percent}%</strong>
@@ -142,7 +142,7 @@ export default function ReturnCheckoutModal({ contract, onClose, onSuccess }) {
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-500">Số km khi trả (Odo)</label>
+              <label className="mb-1 block text-xs font-medium text-slate-500">Số km đồng hồ khi trả</label>
               <input
                 type="number"
                 min={contract.handover_odometer}
@@ -250,7 +250,7 @@ export default function ReturnCheckoutModal({ contract, onClose, onSuccess }) {
                 checked={form.need_maintenance}
                 onChange={(e) => setForm({ ...form, need_maintenance: e.target.checked })}
               />
-              Xe cần bảo trì / sửa chữa ngay sau khi trả (State Machine: Đang thuê → Bảo trì)
+              Xe cần đưa đi bảo dưỡng / sửa chữa ngay sau chuyến này
             </label>
             {form.need_maintenance && (
               <input

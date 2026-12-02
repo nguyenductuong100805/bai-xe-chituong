@@ -1,8 +1,11 @@
 import { useState } from "react";
 import {
+  Eye,
+  EyeOff,
   History,
   LayoutGrid,
   List,
+  PlayCircle,
   Plus,
   Search,
   ShieldCheck,
@@ -10,14 +13,26 @@ import {
   X,
 } from "lucide-react";
 import { api } from "../api/client";
-import { LISTING_STATUS_META, RENTAL_TYPE_LABEL, STATUS_META, formatVND } from "../utils/format";
+import {
+  LISTING_STATUS_META,
+  RENTAL_TYPE_LABEL,
+  STATUS_META,
+  VEHICLE_TRIGGER_LABEL_VI,
+  formatVND,
+  formatVehicleName,
+} from "../utils/format";
 
-export default function FleetManagementView({ vehicles, onRefresh, onBookVehicle }) {
+export default function FleetManagementView({
+  vehicles,
+  onRefresh,
+  onViewDetail,
+  onBookVehicle,
+}) {
   const [filterType, setFilterType] = useState("");
   const [filterStatus, setFilterStatus] = useState("");
   const [filterListingStatus, setFilterListingStatus] = useState("");
   const [keyword, setKeyword] = useState("");
-  const [viewMode, setViewMode] = useState("TABLE"); // TABLE | GRID
+  const [viewMode, setViewMode] = useState("TABLE");
   const [showAddModal, setShowAddModal] = useState(false);
   const [logsModalVehicle, setLogsModalVehicle] = useState(null);
   const [errorMsg, setErrorMsg] = useState("");
@@ -26,7 +41,7 @@ export default function FleetManagementView({ vehicles, onRefresh, onBookVehicle
     license_plate: "",
     brand: "",
     model: "",
-    year: 2024,
+    year: 2025,
     seats: 5,
     color: "Trắng",
     location_city: "TP.HCM",
@@ -58,7 +73,13 @@ export default function FleetManagementView({ vehicles, onRefresh, onBookVehicle
     if (filterListingStatus && (v.listing_status || "APPROVED") !== filterListingStatus) return false;
     if (keyword) {
       const kw = keyword.toLowerCase();
-      if (!`${v.license_plate} ${v.brand} ${v.model}`.toLowerCase().includes(kw)) return false;
+      if (
+        !`${v.license_plate} ${v.brand} ${v.model} ${v.driver_name || ""} ${v.owner_name || ""}`
+          .toLowerCase()
+          .includes(kw)
+      ) {
+        return false;
+      }
     }
     return true;
   });
@@ -81,11 +102,21 @@ export default function FleetManagementView({ vehicles, onRefresh, onBookVehicle
     }
   };
 
+  const handleToggleVisibilityOnMainService = async (v, action) => {
+    setErrorMsg("");
+    try {
+      await api.updateVehicleListingSettings(v.id, { action });
+      onRefresh();
+    } catch (err) {
+      setErrorMsg(err.message);
+    }
+  };
+
   const handleSendMaintenance = async (v) => {
     setErrorMsg("");
     try {
       await api.sendToMaintenance(v.id, {
-        description: "Bảo dưỡng định kỳ / Kiểm tra kỹ thuật",
+        description: "Bảo dưỡng định kỳ / Kiểm tra kỹ thuật tại Bãi Xe Chí Tường",
         estimated_cost: 1000000,
       });
       onRefresh();
@@ -98,7 +129,7 @@ export default function FleetManagementView({ vehicles, onRefresh, onBookVehicle
     setErrorMsg("");
     try {
       await api.finishMaintenance(v.id, {
-        note: "Hoàn tất bảo trì, xe đạt chuẩn xuất bến",
+        note: "Hoàn tất bảo dưỡng, xe sẵn sàng đón khách",
       });
       onRefresh();
     } catch (err) {
@@ -140,20 +171,20 @@ export default function FleetManagementView({ vehicles, onRefresh, onBookVehicle
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-            Vận hành đội xe &bull; Danh mục phương tiện & State Machine
+            Bãi Xe Chí Tường &bull; Quản trị toàn diện hồ sơ phương tiện
           </p>
           <h2 className="mt-1 text-2xl font-bold tracking-tight text-[#131b2e]">
-            Quản lý Đội xe & Phương tiện
+            Quản lý Đội xe & Kiểm duyệt Hiển thị
           </h2>
           <p className="text-sm text-[#444651]">
-            Kiểm soát chặt chẽ vòng đời trạng thái xe (Rảnh → Đang thuê → Bảo trì) bằng State Machine Python.
+            Xem đầy đủ hình ảnh, video, giấy tờ chủ xe; phê duyệt xe mới hoặc chủ động ẩn/hiện xe trên trang đặt xe chính.
           </p>
         </div>
         <button
           onClick={() => setShowAddModal(true)}
-          className="flex items-center gap-1.5 rounded-xl bg-[#00236f] px-4 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-[#1e3a8a]"
+          className="flex items-center gap-1.5 whitespace-nowrap rounded-xl bg-[#00236f] px-4 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-[#1e3a8a]"
         >
-          <Plus className="h-4 w-4" /> Thêm xe mới vào đội xe
+          <Plus className="h-4 w-4" /> Thêm xe mới vào bãi
         </button>
       </div>
 
@@ -166,7 +197,7 @@ export default function FleetManagementView({ vehicles, onRefresh, onBookVehicle
       {/* 4 Mini KPI Cards */}
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs">
-          <div className="text-[11px] font-bold uppercase text-slate-500">Sẵn sàng giao</div>
+          <div className="text-[11px] font-bold uppercase text-slate-500">Sẵn sàng đón khách</div>
           <div className="mt-1.5 text-2xl font-extrabold text-emerald-700">
             {availCount} <span className="text-xs font-medium text-slate-400">/ {vehicles.length} xe</span>
           </div>
@@ -174,7 +205,7 @@ export default function FleetManagementView({ vehicles, onRefresh, onBookVehicle
         <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs">
           <div className="text-[11px] font-bold uppercase text-slate-500">Đang cho thuê</div>
           <div className="mt-1.5 text-2xl font-extrabold text-[#00236f]">
-            {rentedCount} <span className="text-xs font-medium text-slate-400">xe lăn bánh</span>
+            {rentedCount} <span className="text-xs font-medium text-slate-400">xe đang chạy</span>
           </div>
         </div>
         <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs">
@@ -191,13 +222,13 @@ export default function FleetManagementView({ vehicles, onRefresh, onBookVehicle
         </div>
       </div>
 
-      {/* Filter Bar chuẩn AutoFleet Pro */}
+      {/* Thanh bộ lọc thẳng hàng */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs">
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5">
             <Search className="h-4 w-4 text-slate-400" />
             <input
-              placeholder="Tìm theo biển số, hãng xe..."
+              placeholder="Tìm biển số, tên xe, chủ xe..."
               className="w-48 bg-transparent text-xs focus:outline-none"
               value={keyword}
               onChange={(e) => setKeyword(e.target.value)}
@@ -206,7 +237,7 @@ export default function FleetManagementView({ vehicles, onRefresh, onBookVehicle
 
           <button
             onClick={() => setFilterType("")}
-            className={`rounded-xl px-3 py-1.5 text-xs font-semibold ${
+            className={`whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-semibold ${
               filterType === "" ? "bg-[#00236f] text-white" : "bg-slate-100 text-slate-700"
             }`}
           >
@@ -214,15 +245,15 @@ export default function FleetManagementView({ vehicles, onRefresh, onBookVehicle
           </button>
           <button
             onClick={() => setFilterType("SELF_DRIVE")}
-            className={`rounded-xl px-3 py-1.5 text-xs font-semibold ${
+            className={`whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-semibold ${
               filterType === "SELF_DRIVE" ? "bg-[#00236f] text-white" : "bg-slate-100 text-slate-700"
             }`}
           >
-            Chỉ Tự lái ({selfDriveCount})
+            Tự lái ({selfDriveCount})
           </button>
           <button
             onClick={() => setFilterType("WITH_DRIVER")}
-            className={`rounded-xl px-3 py-1.5 text-xs font-semibold ${
+            className={`whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-semibold ${
               filterType === "WITH_DRIVER" ? "bg-[#00236f] text-white" : "bg-slate-100 text-slate-700"
             }`}
           >
@@ -234,10 +265,10 @@ export default function FleetManagementView({ vehicles, onRefresh, onBookVehicle
             value={filterStatus}
             onChange={(e) => setFilterStatus(e.target.value)}
           >
-            <option value="">Vận hành: Toàn bộ</option>
-            <option value="AVAILABLE">Sẵn sàng giao (Rảnh)</option>
-            <option value="RENTED">Đang thuê</option>
-            <option value="MAINTENANCE">Đang bảo trì</option>
+            <option value="">Tình trạng xe: Toàn bộ</option>
+            <option value="AVAILABLE">Đang sẵn sàng</option>
+            <option value="RENTED">Đang cho thuê</option>
+            <option value="MAINTENANCE">Đang bảo dưỡng</option>
           </select>
 
           <select
@@ -245,31 +276,30 @@ export default function FleetManagementView({ vehicles, onRefresh, onBookVehicle
             value={filterListingStatus}
             onChange={(e) => setFilterListingStatus(e.target.value)}
           >
-            <option value="">Tin đăng: Toàn bộ</option>
-            <option value="PENDING_REVIEW">Chờ Admin duyệt ({pendingReviewCount})</option>
-            <option value="APPROVED">Đã duyệt hiển thị</option>
-            <option value="PAUSED">Chủ xe tạm ẩn</option>
-            <option value="REJECTED">Đã từ chối</option>
-            <option value="DRAFT">Bản nháp</option>
+            <option value="">Hiển thị dịch vụ: Toàn bộ</option>
+            <option value="PENDING_REVIEW">Chờ duyệt mới ({pendingReviewCount})</option>
+            <option value="APPROVED">Đang hiện trên trang chính</option>
+            <option value="PAUSED">Đang ẩn khỏi trang chính</option>
+            <option value="REJECTED">Cần chỉnh sửa</option>
           </select>
         </div>
 
         <div className="inline-flex rounded-xl bg-slate-100 p-1 text-xs font-semibold">
           <button
             onClick={() => setViewMode("TABLE")}
-            className={`flex items-center gap-1 rounded-lg px-3 py-1.5 ${
+            className={`flex items-center gap-1 whitespace-nowrap rounded-lg px-3 py-1.5 ${
               viewMode === "TABLE" ? "bg-white text-[#00236f] shadow-xs" : "text-slate-600"
             }`}
           >
-            <List className="h-3.5 w-3.5" /> Bảng dữ liệu
+            <List className="h-3.5 w-3.5" /> Bảng quản lý
           </button>
           <button
             onClick={() => setViewMode("GRID")}
-            className={`flex items-center gap-1 rounded-lg px-3 py-1.5 ${
+            className={`flex items-center gap-1 whitespace-nowrap rounded-lg px-3 py-1.5 ${
               viewMode === "GRID" ? "bg-white text-[#00236f] shadow-xs" : "text-slate-600"
             }`}
           >
-            <LayoutGrid className="h-3.5 w-3.5" /> Lưới thẻ xe
+            <LayoutGrid className="h-3.5 w-3.5" /> Thẻ xe
           </button>
         </div>
       </div>
@@ -280,83 +310,112 @@ export default function FleetManagementView({ vehicles, onRefresh, onBookVehicle
             <table className="w-full text-left text-[13px]">
               <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-500">
                 <tr>
-                  <th className="px-4 py-3">Phương tiện & Biển số</th>
-                  <th className="px-4 py-3">Hình thức / Dòng xe</th>
-                  <th className="px-4 py-3">Nhiên liệu / Truyền động</th>
-                  <th className="px-4 py-3">ODO hiện tại</th>
-                  <th className="px-4 py-3">Đơn giá thuê</th>
-                  <th className="px-4 py-3">Trạng thái State Machine</th>
-                  <th className="px-4 py-3 text-right">Thao tác</th>
+                  <th className="whitespace-nowrap px-4 py-3">Phương tiện & Biển số</th>
+                  <th className="whitespace-nowrap px-4 py-3">Chủ xe / Khu vực</th>
+                  <th className="whitespace-nowrap px-4 py-3">Thông số</th>
+                  <th className="whitespace-nowrap px-4 py-3">Giá thuê</th>
+                  <th className="whitespace-nowrap px-4 py-3">Trạng thái hiển thị & Vận hành</th>
+                  <th className="whitespace-nowrap px-4 py-3 text-right">Quản lý & Thao tác</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filtered.map((v) => {
-                  const meta = STATUS_META[v.status];
+                  const meta = STATUS_META[v.status] || STATUS_META.AVAILABLE;
+                  const listingKey = v.listing_status || "APPROVED";
+                  const listingMeta =
+                    LISTING_STATUS_META[listingKey] || LISTING_STATUS_META.APPROVED;
                   return (
                     <tr key={v.id} className="hover:bg-[#f2f3ff]/50">
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-3">
                           <img
+                            onClick={() => onViewDetail?.(v.id)}
                             src={
                               v.image_url ||
                               "https://images.unsplash.com/photo-1549317661-bd32c8ce0db2?auto=format&fit=crop&w=200&q=60"
                             }
                             alt={v.model}
-                            className="h-11 w-16 rounded-lg object-cover"
+                            className="h-12 w-18 shrink-0 cursor-pointer rounded-lg border object-cover"
                           />
                           <div>
-                            <div className="font-mono text-xs font-bold text-[#131b2e]">
-                              {v.license_plate}
-                            </div>
-                            <div className="text-xs text-slate-500">
-                              {v.brand} {v.model} {v.year}
+                            <button
+                              type="button"
+                              onClick={() => onViewDetail?.(v.id)}
+                              className="text-left font-bold text-[#131b2e] hover:text-[#00236f] hover:underline"
+                            >
+                              {formatVehicleName(v.brand, v.model, v.year)}
+                            </button>
+                            <div className="mt-0.5 flex items-center gap-1.5 whitespace-nowrap">
+                              <span className="font-mono text-xs font-bold text-[#00236f]">
+                                {v.license_plate}
+                              </span>
+                              <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
+                                {RENTAL_TYPE_LABEL[v.rental_type]}
+                              </span>
                             </div>
                           </div>
                         </div>
                       </td>
-                      <td className="px-4 py-3">
-                        <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700">
-                          {RENTAL_TYPE_LABEL[v.rental_type]}
-                        </span>
-                        <div className="mt-1 text-xs text-slate-500">
-                          {v.seats} chỗ {v.driver_name ? `• TX: ${v.driver_name}` : ""}
+
+                      <td className="px-4 py-3 text-xs text-slate-600">
+                        <div className="font-semibold text-slate-900">
+                          {v.owner_name || v.driver_name || "Bãi Xe Chí Tường"}
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          {v.driver_phone ? `${v.driver_phone} • ` : ""}
+                          {v.location_district}, {v.location_city}
                         </div>
                       </td>
-                      <td className="px-4 py-3 text-xs text-slate-600">
-                        <div className="font-semibold text-slate-800">{v.fuel_type}</div>
-                        <div>{v.transmission}</div>
+
+                      <td className="whitespace-nowrap px-4 py-3 text-xs text-slate-600">
+                        <div className="font-semibold text-slate-800">
+                          {v.seats} chỗ • {v.fuel_type}
+                        </div>
+                        <div>
+                          {v.transmission} • {v.current_odometer.toLocaleString()} km
+                        </div>
                       </td>
-                      <td className="px-4 py-3 font-medium text-slate-800">
-                        {v.current_odometer.toLocaleString()} km
+
+                      <td className="whitespace-nowrap px-4 py-3">
+                        <div className="font-bold text-[#131b2e]">{formatVND(v.daily_rate)}/ngày</div>
+                        <div className="text-[11px] text-slate-500">{formatVND(v.monthly_rate)}/tháng</div>
                       </td>
+
+                      {/* Trạng thái trên cùng 1 hàng, phân màu rõ ràng, không xuống dòng */}
                       <td className="px-4 py-3">
-                        <div className="font-bold text-[#131b2e]">{formatVND(v.daily_rate)}</div>
-                        <div className="text-[11px] text-slate-500">/ ngày</div>
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="flex flex-col items-start gap-1">
-                          <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${meta.badge}`}>
+                        <div className="flex items-center gap-1.5 whitespace-nowrap">
+                          <span
+                            className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${meta.badge}`}
+                          >
                             <span className={`h-1.5 w-1.5 rounded-full ${meta.dot}`} />
                             {meta.label}
                           </span>
                           <span
-                            className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
-                              LISTING_STATUS_META[v.listing_status || "APPROVED"]?.cls || ""
-                            }`}
+                            className={`whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${listingMeta.cls}`}
                           >
-                            {LISTING_STATUS_META[v.listing_status || "APPROVED"]?.label || v.listing_status}
+                            {listingMeta.label}
                           </span>
                         </div>
                       </td>
+
                       <td className="px-4 py-3 text-right">
-                        <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
-                          {v.listing_status === "PENDING_REVIEW" && (
+                        <div className="inline-flex items-center justify-end gap-1.5 whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => onViewDetail?.(v.id)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#00236f] hover:bg-slate-50"
+                            title="Xem đầy đủ thông tin, 5 ảnh & video xe"
+                          >
+                            <Eye className="h-3.5 w-3.5" /> Chi tiết
+                          </button>
+
+                          {listingKey === "PENDING_REVIEW" && (
                             <>
                               <button
                                 onClick={() => handleReviewListing(v, true)}
                                 className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
                               >
-                                Duyệt xe
+                                Duyệt đăng
                               </button>
                               <button
                                 onClick={() => handleReviewListing(v, false)}
@@ -366,33 +425,57 @@ export default function FleetManagementView({ vehicles, onRefresh, onBookVehicle
                               </button>
                             </>
                           )}
-                          {v.status === "AVAILABLE" && (v.listing_status || "APPROVED") === "APPROVED" && (
+
+                          {listingKey === "APPROVED" && (
+                            <button
+                              type="button"
+                              onClick={() => handleToggleVisibilityOnMainService(v, "PAUSE")}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-slate-100 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-200"
+                              title="Ẩn chiếc xe này khỏi danh sách dịch vụ chính của khách"
+                            >
+                              <EyeOff className="h-3.5 w-3.5" /> Ẩn khỏi sàn
+                            </button>
+                          )}
+
+                          {listingKey === "PAUSED" && (
+                            <button
+                              type="button"
+                              onClick={() => handleToggleVisibilityOnMainService(v, "RESUME")}
+                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                            >
+                              <PlayCircle className="h-3.5 w-3.5" /> Hiện lại
+                            </button>
+                          )}
+
+                          {v.status === "AVAILABLE" && listingKey === "APPROVED" && (
                             <>
                               <button
                                 onClick={() => onBookVehicle(v)}
                                 className="rounded-lg bg-[#00236f] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1e3a8a]"
                               >
-                                Cho thuê
+                                Lập đơn
                               </button>
                               <button
                                 onClick={() => handleSendMaintenance(v)}
                                 className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100"
                               >
-                                Bảo trì
+                                Bảo dưỡng
                               </button>
                             </>
                           )}
+
                           {v.status === "MAINTENANCE" && (
                             <button
                               onClick={() => handleFinishMaintenance(v)}
                               className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
                             >
-                              Hoàn tất bảo trì
+                              Xong bảo dưỡng
                             </button>
                           )}
+
                           <button
                             onClick={() => handleViewLogs(v)}
-                            title="Lịch sử State Machine"
+                            title="Lịch sử hoạt động của xe"
                             className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50"
                           >
                             <History className="h-4 w-4" />
@@ -409,7 +492,10 @@ export default function FleetManagementView({ vehicles, onRefresh, onBookVehicle
       ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
           {filtered.map((v) => {
-            const meta = STATUS_META[v.status];
+            const meta = STATUS_META[v.status] || STATUS_META.AVAILABLE;
+            const listingKey = v.listing_status || "APPROVED";
+            const listingMeta =
+              LISTING_STATUS_META[listingKey] || LISTING_STATUS_META.APPROVED;
             return (
               <div
                 key={v.id}
@@ -417,19 +503,30 @@ export default function FleetManagementView({ vehicles, onRefresh, onBookVehicle
               >
                 <div>
                   <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <h3 className="text-base font-bold text-slate-900">
-                        {v.brand} {v.model} ({v.year})
+                    <div className="min-w-0">
+                      <h3 className="truncate text-base font-bold text-slate-900">
+                        {formatVehicleName(v.brand, v.model, v.year)}
                       </h3>
-                      <p className="font-mono text-xs font-semibold text-slate-500">
-                        {v.license_plate} • {v.seats} chỗ
+                      <p className="font-mono text-xs font-semibold text-[#00236f]">
+                        {v.license_plate} • {v.seats} chỗ • {RENTAL_TYPE_LABEL[v.rental_type]}
                       </p>
                     </div>
-                    <span className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${meta.badge}`}>
+                    <span className={`shrink-0 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-semibold ${meta.badge}`}>
                       {meta.label}
                     </span>
                   </div>
+
+                  <div className="mt-2">
+                    <span className={`inline-block whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${listingMeta.cls}`}>
+                      {listingMeta.label}
+                    </span>
+                  </div>
+
                   <div className="mt-3 space-y-1 text-xs text-slate-600">
+                    <div className="flex justify-between">
+                      <span>Chủ xe / Tài xế:</span>
+                      <strong className="text-slate-900">{v.owner_name || v.driver_name || "Bãi xe"}</strong>
+                    </div>
                     <div className="flex justify-between">
                       <span>Giá ngày / tháng:</span>
                       <strong className="text-slate-900">
@@ -437,42 +534,45 @@ export default function FleetManagementView({ vehicles, onRefresh, onBookVehicle
                       </strong>
                     </div>
                     <div className="flex justify-between">
-                      <span>Odo hiện tại:</span>
+                      <span>Số km hiện tại:</span>
                       <span>{v.current_odometer.toLocaleString()} km</span>
                     </div>
                   </div>
                 </div>
-                <div className="mt-4 flex gap-2 border-t border-slate-100 pt-3">
-                  {v.status === "AVAILABLE" && (
-                    <>
-                      <button
-                        onClick={() => onBookVehicle(v)}
-                        className="flex-1 rounded-xl bg-[#00236f] py-2 text-xs font-semibold text-white"
-                      >
-                        Cho thuê ngay
-                      </button>
-                      <button
-                        onClick={() => handleSendMaintenance(v)}
-                        className="flex items-center gap-1 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800"
-                      >
-                        <Wrench className="h-3.5 w-3.5" /> Bảo trì
-                      </button>
-                    </>
-                  )}
+
+                <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-100 pt-3">
+                  <button
+                    type="button"
+                    onClick={() => onViewDetail?.(v.id)}
+                    className="flex items-center gap-1 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-[#00236f] hover:bg-slate-50"
+                  >
+                    <Eye className="h-3.5 w-3.5" /> Chi tiết đầy đủ
+                  </button>
+                  {listingKey === "APPROVED" ? (
+                    <button
+                      type="button"
+                      onClick={() => handleToggleVisibilityOnMainService(v, "PAUSE")}
+                      className="flex items-center gap-1 rounded-xl border border-slate-300 bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-700"
+                    >
+                      <EyeOff className="h-3.5 w-3.5" /> Ẩn khỏi sàn
+                    </button>
+                  ) : listingKey === "PAUSED" ? (
+                    <button
+                      type="button"
+                      onClick={() => handleToggleVisibilityOnMainService(v, "RESUME")}
+                      className="flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-semibold text-white"
+                    >
+                      <PlayCircle className="h-3.5 w-3.5" /> Hiện lại
+                    </button>
+                  ) : null}
                   {v.status === "MAINTENANCE" && (
                     <button
                       onClick={() => handleFinishMaintenance(v)}
                       className="flex flex-1 items-center justify-center gap-1 rounded-xl bg-emerald-600 py-2 text-xs font-semibold text-white"
                     >
-                      <ShieldCheck className="h-4 w-4" /> Hoàn tất bảo trì
+                      <ShieldCheck className="h-4 w-4" /> Xong bảo dưỡng
                     </button>
                   )}
-                  <button
-                    onClick={() => handleViewLogs(v)}
-                    className="rounded-xl border border-slate-200 p-2 text-slate-600 hover:bg-slate-50"
-                  >
-                    <History className="h-4 w-4" />
-                  </button>
                 </div>
               </div>
             );
@@ -480,13 +580,13 @@ export default function FleetManagementView({ vehicles, onRefresh, onBookVehicle
         </div>
       )}
 
-      {/* Modal Lịch sử State Machine */}
+      {/* Modal Lịch sử hoạt động của xe */}
       {logsModalVehicle && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
           <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl">
             <div className="flex items-center justify-between border-b pb-3">
               <h3 className="font-bold text-slate-900">
-                Nhật ký State Machine — {logsModalVehicle.license_plate}
+                Lịch sử hoạt động & bảo dưỡng — {logsModalVehicle.license_plate}
               </h3>
               <button onClick={() => setLogsModalVehicle(null)} className="rounded-lg p-1 hover:bg-slate-100">
                 <X className="h-5 w-5" />
@@ -499,8 +599,8 @@ export default function FleetManagementView({ vehicles, onRefresh, onBookVehicle
                     <span>
                       {STATUS_META[log.from_status]?.label} → {STATUS_META[log.to_status]?.label}
                     </span>
-                    <span className="rounded bg-slate-200 px-1.5 py-0.5 font-mono text-[10px]">
-                      {log.trigger}
+                    <span className="rounded bg-slate-200 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
+                      {VEHICLE_TRIGGER_LABEL_VI[log.trigger] || "Cập nhật trạng thái"}
                     </span>
                   </div>
                   {log.note && <p className="mt-1 text-slate-600">{log.note}</p>}
@@ -519,7 +619,7 @@ export default function FleetManagementView({ vehicles, onRefresh, onBookVehicle
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
           <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl">
             <div className="flex items-center justify-between border-b pb-3">
-              <h3 className="font-bold text-slate-900">Thêm Xe Mới Vào Đội Xe</h3>
+              <h3 className="font-bold text-slate-900">Thêm Xe Mới Vào Bãi Xe Chí Tường</h3>
               <button onClick={() => setShowAddModal(false)} className="rounded-lg p-1 hover:bg-slate-100">
                 <X className="h-5 w-5" />
               </button>
@@ -527,21 +627,21 @@ export default function FleetManagementView({ vehicles, onRefresh, onBookVehicle
             <form onSubmit={handleCreateVehicle} className="mt-4 grid grid-cols-2 gap-3 text-sm">
               <input
                 required
-                placeholder="Biển số (vd: 51K-123.45)"
+                placeholder="Biển số (VD: 51K-123.45)"
                 className="rounded-xl border border-slate-200 px-3 py-2"
                 value={newVehicle.license_plate}
                 onChange={(e) => setNewVehicle({ ...newVehicle, license_plate: e.target.value })}
               />
               <input
                 required
-                placeholder="Hãng xe (vd: Toyota)"
+                placeholder="Hãng xe (VD: Toyota)"
                 className="rounded-xl border border-slate-200 px-3 py-2"
                 value={newVehicle.brand}
                 onChange={(e) => setNewVehicle({ ...newVehicle, brand: e.target.value })}
               />
               <input
                 required
-                placeholder="Dòng xe (vd: Innova)"
+                placeholder="Dòng xe (VD: Vios G)"
                 className="rounded-xl border border-slate-200 px-3 py-2"
                 value={newVehicle.model}
                 onChange={(e) => setNewVehicle({ ...newVehicle, model: e.target.value })}
@@ -582,7 +682,7 @@ export default function FleetManagementView({ vehicles, onRefresh, onBookVehicle
                   type="submit"
                   className="rounded-xl bg-[#00236f] px-5 py-2 font-semibold text-white hover:bg-[#1e3a8a]"
                 >
-                  Lưu xe
+                  Lưu phương tiện
                 </button>
               </div>
             </form>

@@ -15,6 +15,7 @@ export default function AuthPage({ isAdminRoute = false, onLoginSuccess }) {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [uploadingLicense, setUploadingLicense] = useState(false);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
 
   const [loginForm, setLoginForm] = useState({ username: "", password: "" });
 
@@ -22,6 +23,7 @@ export default function AuthPage({ isAdminRoute = false, onLoginSuccess }) {
     username: "",
     password: "",
     full_name: "",
+    avatar_url: "",
     date_of_birth: "",
     phone: "",
     email: "",
@@ -35,6 +37,7 @@ export default function AuthPage({ isAdminRoute = false, onLoginSuccess }) {
     username: "",
     password: "",
     full_name: "",
+    avatar_url: "",
     date_of_birth: "",
     phone: "",
     email: "",
@@ -49,6 +52,24 @@ export default function AuthPage({ isAdminRoute = false, onLoginSuccess }) {
     setError("");
     if (nextRole === "ADMIN") {
       setMode("LOGIN");
+    }
+  };
+
+  const handleAvatarUpload = async (targetRole, file) => {
+    if (!file) return;
+    setError("");
+    setUploadingAvatar(true);
+    try {
+      const { url } = await api.uploadVehicleMedia(file);
+      if (targetRole === "CUSTOMER") {
+        setCustomerReg((prev) => ({ ...prev, avatar_url: url }));
+      } else {
+        setDriverReg((prev) => ({ ...prev, avatar_url: url }));
+      }
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setUploadingAvatar(false);
     }
   };
 
@@ -120,7 +141,7 @@ export default function AuthPage({ isAdminRoute = false, onLoginSuccess }) {
               <Car className="h-6 w-6" />
             </div>
             <div>
-              <h1 className="text-xl font-extrabold tracking-tight">Nhà Xe Chí Tường</h1>
+              <h1 className="text-xl font-extrabold tracking-tight">Bãi Xe Chí Tường</h1>
               <p className="text-xs text-[#dce1ff]">
                 Hệ thống Quản lý & Đặt xe Ô tô Tự lái & Có Tài xế
               </p>
@@ -301,6 +322,25 @@ export default function AuthPage({ isAdminRoute = false, onLoginSuccess }) {
                     setCustomerReg({ ...customerReg, emergency_contact: e.target.value })
                   }
                 />
+                <div className="sm:col-span-2">
+                  <label className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-slate-600">
+                    <Upload className="h-3.5 w-3.5" /> Ảnh đại diện tài khoản (Tùy chọn)
+                    {uploadingAvatar && <span className="text-blue-600">(Đang tải ảnh...)</span>}
+                  </label>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => handleAvatarUpload("CUSTOMER", e.target.files?.[0])}
+                    className="w-full rounded-xl border border-dashed border-slate-300 p-2 text-xs"
+                  />
+                  {customerReg.avatar_url && (
+                    <img
+                      src={customerReg.avatar_url}
+                      alt="Ảnh đại diện"
+                      className="mt-2 h-16 w-16 rounded-full border object-cover"
+                    />
+                  )}
+                </div>
               </div>
             ) : (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -374,6 +414,25 @@ export default function AuthPage({ isAdminRoute = false, onLoginSuccess }) {
                 />
                 <div className="sm:col-span-2">
                   <label className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-slate-600">
+                    <Upload className="h-3.5 w-3.5" /> Ảnh đại diện tài xế (Tùy chọn)
+                    {uploadingAvatar && <span className="text-blue-600">(Đang tải ảnh...)</span>}
+                  </label>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => handleAvatarUpload("DRIVER", e.target.files?.[0])}
+                    className="w-full rounded-xl border border-dashed border-slate-300 p-2 text-xs"
+                  />
+                  {driverReg.avatar_url && (
+                    <img
+                      src={driverReg.avatar_url}
+                      alt="Ảnh đại diện tài xế"
+                      className="mt-2 h-16 w-16 rounded-full border object-cover"
+                    />
+                  )}
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-slate-600">
                     <Upload className="h-3.5 w-3.5" /> Ảnh bằng lái xe (Upload ảnh)
                     {uploadingLicense && <span className="text-blue-600">(Đang tải ảnh...)</span>}
                   </label>
@@ -396,13 +455,13 @@ export default function AuthPage({ isAdminRoute = false, onLoginSuccess }) {
 
             <button
               type="submit"
-              disabled={loading || uploadingLicense}
+              disabled={loading || uploadingLicense || uploadingAvatar}
               className="w-full rounded-xl bg-[#00236f] py-3 text-sm font-bold text-white shadow-sm hover:bg-[#1e3a8a] disabled:opacity-50"
             >
               {loading
                 ? "Đang xử lý..."
                 : mode === "LOGIN" || role === "ADMIN"
-                ? "Đăng nhập vào Nhà Xe Chí Tường"
+                ? "Đăng nhập vào Bãi Xe Chí Tường"
                 : "Hoàn tất đăng ký & Vào hệ thống"}
             </button>
           </form>

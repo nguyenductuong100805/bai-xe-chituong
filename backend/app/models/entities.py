@@ -18,8 +18,11 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
 from app.models.enums import (
+    ChauffeurPackage,
     ContractStatus,
     ExtensionStatus,
+    IncidentStatus,
+    IncidentType,
     LicenseVerificationStatus,
     ListingStatus,
     PricingMode,
@@ -110,6 +113,9 @@ class Vehicle(Base):
     holiday_rate: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     monthly_rate: Mapped[float] = mapped_column(Float, nullable=False)
     driver_daily_fee: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    chauffeur_hourly_rate: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    chauffeur_intercity_per_km: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    driver_overnight_fee: Mapped[float] = mapped_column(Float, default=350000.0, nullable=False)
 
     daily_km_limit: Mapped[int] = mapped_column(Integer, default=250, nullable=False)
     extra_km_fee: Mapped[float] = mapped_column(Float, default=5000.0, nullable=False)
@@ -193,6 +199,7 @@ class Customer(Base):
 
     address: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     emergency_contact: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    avatar_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     rating_as_renter: Mapped[float] = mapped_column(Float, default=5.0, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, nullable=False)
 
@@ -215,6 +222,7 @@ class DriverProfile(Base):
     bank_account_number: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
     bank_account_name: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
     payment_qr_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    avatar_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     penalty_points: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, nullable=False)
 
@@ -227,6 +235,7 @@ class UserAccount(Base):
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     role: Mapped[str] = mapped_column(String(20), nullable=False)  # ADMIN | CUSTOMER | DRIVER
     full_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    avatar_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     customer_id: Mapped[Optional[int]] = mapped_column(ForeignKey("customers.id"), nullable=True, index=True)
     driver_id: Mapped[Optional[int]] = mapped_column(ForeignKey("driver_profiles.id"), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, nullable=False)
@@ -263,6 +272,18 @@ class RentalContract(Base):
 
     rental_type: Mapped[RentalType] = mapped_column(SAEnum(RentalType), nullable=False)
     pricing_mode: Mapped[PricingMode] = mapped_column(SAEnum(PricingMode), default=PricingMode.DAILY, nullable=False)
+
+    # Thông tin gói thuê có tài xế (Giai đoạn 3)
+    chauffeur_package: Mapped[ChauffeurPackage] = mapped_column(
+        SAEnum(ChauffeurPackage, native_enum=False, length=30),
+        default=ChauffeurPackage.NONE,
+        nullable=False,
+    )
+    pickup_location: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    dropoff_location: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    estimated_trip_km: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    overnight_nights: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    overnight_fee: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
 
     start_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     expected_end_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
@@ -343,6 +364,9 @@ class RentalContract(Base):
     )
     state_logs: Mapped[List["ContractStateLog"]] = relationship(
         back_populates="contract", order_by="desc(ContractStateLog.created_at)"
+    )
+    incidents: Mapped[List["Incident"]] = relationship(
+        back_populates="contract", order_by="desc(Incident.created_at)"
     )
 
 
@@ -432,6 +456,8 @@ class Review(Base):
     reviewer_role: Mapped[str] = mapped_column(String(20), default="CUSTOMER", nullable=False)  # CUSTOMER | OWNER
     target_customer_id: Mapped[Optional[int]] = mapped_column(ForeignKey("customers.id"), nullable=True, index=True)
     author_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    author_username: Mapped[Optional[str]] = mapped_column(String(60), nullable=True)
+    author_avatar_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     rating: Mapped[int] = mapped_column(Integer, default=5, nullable=False)
     comment: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, nullable=False)
@@ -484,3 +510,38 @@ class MaintenanceRecord(Base):
     is_completed: Mapped[bool] = mapped_column(default=False, nullable=False)
 
     vehicle: Mapped["Vehicle"] = relationship(back_populates="maintenance_records")
+
+
+class Incident(Base):
+    """Bảng quản lý hồ sơ sự cố & tranh chấp phát sinh trong hoặc sau chuyến đi (Giai đoạn 3)."""
+
+    __tablename__ = "incidents"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    contract_id: Mapped[int] = mapped_column(ForeignKey("rental_contracts.id"), nullable=False, index=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"), nullable=False, index=True)
+    reporter_role: Mapped[str] = mapped_column(String(20), nullable=False)  # CUSTOMER | DRIVER | ADMIN
+    reporter_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    incident_type: Mapped[IncidentType] = mapped_column(
+        SAEnum(IncidentType, native_enum=False, length=30),
+        default=IncidentType.OTHER,
+        nullable=False,
+        index=True,
+    )
+    severity: Mapped[str] = mapped_column(String(20), default="MEDIUM", nullable=False)  # LOW | MEDIUM | HIGH
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    evidence_urls_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)  # JSON array of image URLs
+    claimed_amount: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    status: Mapped[IncidentStatus] = mapped_column(
+        SAEnum(IncidentStatus, native_enum=False, length=30),
+        default=IncidentStatus.OPEN,
+        nullable=False,
+        index=True,
+    )
+    admin_resolution_note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    resolved_compensation_amount: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    resolved_by: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, nullable=False)
+    resolved_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+
+    contract: Mapped["RentalContract"] = relationship(back_populates="incidents")

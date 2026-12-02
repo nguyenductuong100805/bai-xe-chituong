@@ -3,60 +3,124 @@ const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
 const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
 const SUPABASE_BUCKET = "vehicle-media";
 
+const AUTH_STORAGE_KEY = "nhaxechituong_auth";
+const ADMIN_AUTH_STORAGE_KEY = "nhaxechituong_admin_auth";
+
 const FIELD_LABELS_VI = {
   username: "Tên đăng nhập",
   password: "Mật khẩu",
   full_name: "Họ và tên",
+  customer_name: "Họ tên người thuê",
   phone: "Số điện thoại",
   customer_phone: "Số điện thoại",
-  id_card: "Số CCCD / CMND",
-  customer_id_card: "Số CCCD / CMND",
-  driver_license: "Số GPLX",
+  id_card: "Số CCCD / Căn cước",
+  customer_id_card: "Số CCCD / Căn cước",
+  driver_license: "Số bằng lái xe",
+  license_class: "Hạng bằng lái",
+  license_front_url: "Ảnh mặt trước bằng lái",
   license_plate: "Biển số xe",
   reason: "Lý do",
+  description: "Nội dung mô tả",
+  admin_resolution_note: "Quyết định xử lý",
   comment: "Nhận xét",
   message: "Nội dung tin nhắn",
+  estimated_trip_km: "Quãng đường dự kiến",
+  overnight_nights: "Số đêm lưu trú",
 };
 
+const TECHNICAL_LEAK_PATTERN =
+  /(\bSELECT\b|\bINSERT\s+INTO\b|\bUPDATE\b.*\bSET\b|\bDELETE\s+FROM\b|SQLAlchemy|psycopg2|sqlite3|Traceback|IntegrityError|OperationalError|SyntaxError|\[object Object\])/i;
+
+function sanitizeUserMessage(rawText, status) {
+  if (!rawText) {
+    return status >= 500
+      ? "Hệ thống đang bận xử lý dữ liệu, vui lòng thử lại sau giây lát."
+      : "Thông tin chưa hợp lệ, vui lòng kiểm tra lại.";
+  }
+  const text = String(rawText).trim();
+  if (!text || TECHNICAL_LEAK_PATTERN.test(text) || text.startsWith("<!DOCTYPE") || text.startsWith("<html")) {
+    if (status === 409) {
+      return "Thông tin bạn nhập bị trùng với dữ liệu đã có trên hệ thống. Vui lòng kiểm tra lại.";
+    }
+    if (status >= 500) {
+      return "Hệ thống đang bận xử lý dữ liệu, vui lòng thử lại sau giây lát.";
+    }
+    return "Thông tin nhập vào chưa hợp lệ, vui lòng kiểm tra lại.";
+  }
+  return text;
+}
+
 function formatApiErrorDetail(detail, status) {
-  if (!detail) return `Lỗi HTTP ${status}`;
-  if (typeof detail === "string") return detail;
+  if (!detail) return sanitizeUserMessage("", status);
+  if (typeof detail === "string") return sanitizeUserMessage(detail, status);
   if (Array.isArray(detail)) {
-    return detail
+    const combined = detail
       .map((item) => {
         if (typeof item === "string") return item;
         const rawField = Array.isArray(item?.loc) ? item.loc[item.loc.length - 1] : "";
-        const fieldVi = FIELD_LABELS_VI[rawField] || rawField;
-        let msg = item?.msg || "Dữ liệu không hợp lệ";
+        const fieldVi = FIELD_LABELS_VI[rawField] || "Thông tin nhập vào";
+        let msg = item?.msg || "chưa hợp lệ";
         const minMatch = msg.match(/at least (\d+) character/i);
         if (minMatch) {
-          msg = `phải có ít nhất ${minMatch[1]} ký tự`;
+          msg = `cần có ít nhất ${minMatch[1]} ký tự`;
         } else if (/field required/i.test(msg)) {
           msg = "không được để trống";
         } else if (/greater than/i.test(msg)) {
-          msg = "giá trị phải lớn hơn mức tối thiểu";
+          msg = "phải lớn hơn mức tối thiểu";
+        } else {
+          msg = msg.replace(/^Value error,\s*/i, "");
         }
-        return fieldVi ? `${fieldVi}: ${msg}` : msg;
+        return `${fieldVi}: ${msg}`;
       })
       .join(" • ");
+    return sanitizeUserMessage(combined, status);
   }
   if (typeof detail === "object") {
-    return detail.message || detail.error || JSON.stringify(detail);
+    return sanitizeUserMessage(detail.message || detail.error || "", status);
   }
-  return String(detail);
+  return sanitizeUserMessage(String(detail), status);
+}
+
+function getActiveAccessToken() {
+  try {
+    const cleanPath = window.location.pathname.replace(/\/+$/, "");
+    const isAdminRoute =
+      cleanPath === "/admin" ||
+      cleanPath === "/admin.html" ||
+      window.location.hash === "#/admin";
+    const primaryKey = isAdminRoute ? ADMIN_AUTH_STORAGE_KEY : AUTH_STORAGE_KEY;
+    const raw = localStorage.getItem(primaryKey) || localStorage.getItem(AUTH_STORAGE_KEY) || localStorage.getItem(ADMIN_AUTH_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed?.access_token || null;
+  } catch {
+    return null;
+  }
 }
 
 async function request(path, options = {}) {
+  const token = getActiveAccessToken();
+  const headers = {
+    "Content-Type": "application/json",
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(options.headers || {}),
+  };
+
   const res = await fetch(`${API_BASE}${path}`, {
-    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
     ...options,
+    headers,
   });
   const text = await res.text();
   let data = {};
   try {
     data = text ? JSON.parse(text) : {};
   } catch {
-    data = { detail: res.status === 413 ? "File vượt quá giới hạn 4.5MB của Vercel Serverless." : text };
+    data = {
+      detail:
+        res.status === 413
+          ? "Tệp tải lên vượt quá dung lượng cho phép (tối đa 4.5MB). Vui lòng chọn ảnh nhỏ hơn."
+          : sanitizeUserMessage(text, res.status),
+    };
   }
   if (!res.ok) {
     throw new Error(formatApiErrorDetail(data.detail, res.status));
@@ -85,6 +149,28 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  getCustomerKycSignedUrls: (customerId) =>
+    request(`/auth/customers/${customerId}/kyc-signed-urls`),
+  uploadPrivateKycDocument: (file) =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = async () => {
+        try {
+          const res = await request("/auth/kyc-upload", {
+            method: "POST",
+            body: JSON.stringify({
+              filename: file.name,
+              content_base64: reader.result,
+            }),
+          });
+          resolve({ url: res.storage_ref });
+        } catch (err) {
+          reject(err);
+        }
+      };
+      reader.onerror = () => reject(new Error("Không thể đọc tệp ảnh giấy tờ trên thiết bị."));
+      reader.readAsDataURL(file);
+    }),
   getCustomers: () => request("/auth/customers"),
   getDrivers: () => request("/auth/drivers"),
   askChatbot: (message, history = []) =>
@@ -93,6 +179,32 @@ export const api = {
       body: JSON.stringify({ message, history }),
     }),
   getDashboard: () => request("/contracts/dashboard"),
+  getOwnerRevenueReport: (params = {}) => {
+    const qs = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== "") qs.set(k, String(v));
+    });
+    const q = qs.toString();
+    return request(`/reports/owner-revenue${q ? `?${q}` : ""}`);
+  },
+  getIncidents: (params = {}) => {
+    const qs = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== "") qs.set(k, String(v));
+    });
+    const q = qs.toString();
+    return request(`/incidents${q ? `?${q}` : ""}`);
+  },
+  createIncident: (payload) =>
+    request("/incidents", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  resolveIncident: (incidentId, payload) =>
+    request(`/incidents/${incidentId}/resolve`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   getPromos: () => request("/contracts/promos"),
   getPolicies: () => request("/contracts/policies"),
   updatePolicy: (key, payload) =>
@@ -146,9 +258,8 @@ export const api = {
         }
       );
       if (!uploadRes.ok) {
-        const errBody = await uploadRes.json().catch(() => ({}));
         throw new Error(
-          errBody.message || errBody.error || "Upload lên Supabase Storage thất bại (kiểm tra bucket 'vehicle-media')."
+          "Tải tệp hình ảnh/video chưa thành công. Vui lòng kiểm tra kết nối mạng và thử lại."
         );
       }
       return {
@@ -172,7 +283,7 @@ export const api = {
           reject(err);
         }
       };
-      reader.onerror = () => reject(new Error("Không thể đọc file tải lên"));
+      reader.onerror = () => reject(new Error("Không thể đọc tệp tải lên trên thiết bị."));
       reader.readAsDataURL(file);
     });
   },

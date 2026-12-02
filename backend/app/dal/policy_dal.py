@@ -106,8 +106,20 @@ class PromoDAL(BaseDAL[PromoCode]):
         existing = set(self.db.execute(select(PromoCode.code)).scalars().all())
         samples = [
             PromoCode(
+                code="CHITUONG10",
+                description="Giảm 10% tối đa 300.000đ cho mọi chuyến xe tại Bãi Xe Chí Tường",
+                discount_type="PERCENT",
+                discount_percent=10.0,
+                discount_amount_fixed=0.0,
+                max_discount_amount=300000.0,
+                min_order_value=500000.0,
+                usage_limit=500,
+                used_count=0,
+                is_active=True,
+            ),
+            PromoCode(
                 code="MIOTO10",
-                description="Giảm 10% tối đa 300.000đ cho mọi chuyến xe",
+                description="Ưu đãi 10% tối đa 300.000đ cho khách hàng thân thiết",
                 discount_type="PERCENT",
                 discount_percent=10.0,
                 discount_amount_fixed=0.0,

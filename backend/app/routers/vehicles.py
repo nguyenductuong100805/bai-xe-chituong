@@ -10,6 +10,14 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db, transaction_scope
+from app.core.security import (
+    Principal,
+    assert_can_manage_vehicle,
+    get_optional_principal,
+    require_principal,
+    require_roles,
+    sanitize_vehicle_out,
+)
 from app.dal.auth_dal import AuthDAL
 from app.dal.contract_dal import ContractDAL
 from app.dal.vehicle_dal import VehicleDAL
@@ -55,13 +63,13 @@ def upload_vehicle_media(payload: MediaUploadRequest):
     try:
         binary = base64.b64decode(raw_b64)
     except Exception:
-        raise HTTPException(status_code=400, detail="Dữ liệu file không hợp lệ.")
+        raise HTTPException(status_code=400, detail="Tệp hình ảnh hoặc video không hợp lệ.")
 
     ext = Path(payload.filename).suffix.lower() or ".bin"
     if ext not in {".jpg", ".jpeg", ".png", ".webp", ".mp4", ".webm", ".mov"}:
         raise HTTPException(
             status_code=400,
-            detail="Chỉ hỗ trợ file ảnh (jpg/png/webp) hoặc video (mp4/webm/mov).",
+            detail="Chỉ hỗ trợ tệp hình ảnh (JPG, PNG, WEBP) hoặc video (MP4, WEBM, MOV).",
         )
 
     file_name = f"{uuid.uuid4().hex}{ext}"
@@ -87,9 +95,10 @@ def list_vehicles(
     instant_book: Optional[bool] = Query(default=None),
     max_price: Optional[float] = Query(default=None),
     sort_by: Optional[str] = Query(default=None),
+    principal: Optional[Principal] = Depends(get_optional_principal),
     db: Session = Depends(get_db),
 ):
-    return VehicleService(db).list_vehicles(
+    vehicles = VehicleService(db).list_vehicles(
         rental_type=rental_type,
         vehicle_status=status,
         listing_status=listing_status,
@@ -106,6 +115,7 @@ def list_vehicles(
         max_price=max_price,
         sort_by=sort_by,
     )
+    return [sanitize_vehicle_out(v, principal) for v in vehicles]
 
 
 @router.get("/available", response_model=List[VehicleOut])
@@ -113,51 +123,92 @@ def find_available_vehicles(
     start_date: date = Query(...),
     end_date: date = Query(...),
     rental_type: Optional[RentalType] = Query(default=None),
+    principal: Optional[Principal] = Depends(get_optional_principal),
     db: Session = Depends(get_db),
 ):
     RentalService(db).expire_overdue_contracts()
-    return VehicleDAL(db).find_available_in_date_range(start_date, end_date, rental_type)
+    vehicles = VehicleDAL(db).find_available_in_date_range(start_date, end_date, rental_type)
+    return [sanitize_vehicle_out(v, principal) for v in vehicles]
 
 
 @router.get("/{vehicle_id}", response_model=VehicleDetailOut)
-def get_vehicle_detail(vehicle_id: int, db: Session = Depends(get_db)):
+def get_vehicle_detail(
+    vehicle_id: int,
+    principal: Optional[Principal] = Depends(get_optional_principal),
+    db: Session = Depends(get_db),
+):
     vehicle = VehicleService(db).get_vehicle_detail(vehicle_id)
-    out = VehicleDetailOut.model_validate(vehicle)
+    extra = {}
     if vehicle.driver_id:
         metrics = ContractDAL(db).compute_owner_metrics(vehicle.driver_id)
-        out.owner_metrics = OwnerMetricsOut(**metrics)
-    return out
+        extra["owner_metrics"] = OwnerMetricsOut(**metrics).model_dump()
+    return sanitize_vehicle_out(vehicle, principal, is_detail=True, extra_detail=extra)
 
 
 @router.post("", response_model=VehicleOut, status_code=201)
-def create_vehicle(payload: VehicleCreate, db: Session = Depends(get_db)):
-    return VehicleService(db).create_vehicle(payload)
+def create_vehicle(
+    payload: VehicleCreate,
+    principal: Principal = Depends(require_roles("ADMIN", "DRIVER")),
+    db: Session = Depends(get_db),
+):
+    if principal.role == "DRIVER":
+        payload.driver_id = principal.driver_id
+        payload.created_by_role = "DRIVER"
+    else:
+        payload.created_by_role = "ADMIN"
+    created = VehicleService(db).create_vehicle(payload)
+    return sanitize_vehicle_out(created, principal)
 
 
 @router.post("/{vehicle_id}/review-listing", response_model=VehicleOut)
 def review_vehicle_listing(
     vehicle_id: int,
     payload: VehicleListingReviewRequest,
+    principal: Principal = Depends(require_roles("ADMIN")),
     db: Session = Depends(get_db),
 ):
-    return VehicleService(db).review_vehicle_listing(vehicle_id, payload)
+    updated = VehicleService(db).review_vehicle_listing(vehicle_id, payload)
+    return sanitize_vehicle_out(updated, principal)
 
 
 @router.patch("/{vehicle_id}/listing-settings", response_model=VehicleOut)
 def update_vehicle_listing_settings(
     vehicle_id: int,
     payload: VehicleListingSettingsUpdate,
+    principal: Principal = Depends(require_principal),
     db: Session = Depends(get_db),
 ):
-    return VehicleService(db).update_listing_settings(vehicle_id, payload)
+    vehicle = VehicleDAL(db).get_by_id(vehicle_id)
+    if not vehicle:
+        raise HTTPException(status_code=404, detail="Không tìm thấy thông tin xe.")
+    assert_can_manage_vehicle(principal, vehicle)
+    updated = VehicleService(db).update_listing_settings(vehicle_id, payload)
+    return sanitize_vehicle_out(updated, principal)
 
 
 @router.post("/{vehicle_id}/reviews", response_model=ReviewOut, status_code=201)
 def add_vehicle_review(
     vehicle_id: int,
     payload: ReviewCreate,
+    principal: Principal = Depends(require_principal),
     db: Session = Depends(get_db),
 ):
+    if isinstance(principal, Principal):
+        user = AuthDAL(db).get_by_id(principal.user_id)
+        if user:
+            payload.author_name = user.full_name
+            payload.author_username = user.username
+            payload.author_avatar_url = user.avatar_url
+            if not payload.author_avatar_url and user.customer_id:
+                cust = AuthDAL(db).get_customer_by_id(user.customer_id)
+                if cust:
+                    payload.author_avatar_url = cust.avatar_url
+            elif not payload.author_avatar_url and user.driver_id:
+                drv = AuthDAL(db).get_driver_by_id(user.driver_id)
+                if drv:
+                    payload.author_avatar_url = drv.avatar_url
+    elif not payload.author_name:
+        payload.author_name = "Khách thuê"
     return VehicleService(db).add_review(vehicle_id, payload)
 
 
@@ -165,26 +216,46 @@ def add_vehicle_review(
 def send_to_maintenance(
     vehicle_id: int,
     payload: MaintenanceRequest,
+    principal: Principal = Depends(require_principal),
     db: Session = Depends(get_db),
 ):
-    return VehicleService(db).send_to_maintenance(vehicle_id, payload)
+    vehicle = VehicleDAL(db).get_by_id(vehicle_id)
+    if not vehicle:
+        raise HTTPException(status_code=404, detail="Không tìm thấy thông tin xe.")
+    assert_can_manage_vehicle(principal, vehicle)
+    updated = VehicleService(db).send_to_maintenance(vehicle_id, payload)
+    return sanitize_vehicle_out(updated, principal)
 
 
 @router.post("/{vehicle_id}/finish-maintenance", response_model=VehicleOut)
 def finish_maintenance(
     vehicle_id: int,
     payload: FinishMaintenanceRequest,
+    principal: Principal = Depends(require_principal),
     db: Session = Depends(get_db),
 ):
-    return VehicleService(db).finish_maintenance(vehicle_id, payload)
+    vehicle = VehicleDAL(db).get_by_id(vehicle_id)
+    if not vehicle:
+        raise HTTPException(status_code=404, detail="Không tìm thấy thông tin xe.")
+    assert_can_manage_vehicle(principal, vehicle)
+    updated = VehicleService(db).finish_maintenance(vehicle_id, payload)
+    return sanitize_vehicle_out(updated, principal)
 
 
 @router.get("/{vehicle_id}/payment-info", response_model=Optional[DriverProfileOut])
 def get_vehicle_payment_info(vehicle_id: int, db: Session = Depends(get_db)):
+    """Chỉ trả thông tin tài khoản ngân hàng & mã QR để khách chuyển cọc; che số điện thoại & CCCD chủ xe."""
     vehicle = VehicleDAL(db).get_by_id(vehicle_id)
     if not vehicle or not vehicle.driver_id:
         return None
-    return AuthDAL(db).get_driver_by_id(vehicle.driver_id)
+    driver = AuthDAL(db).get_driver_by_id(vehicle.driver_id)
+    if not driver:
+        return None
+    out = DriverProfileOut.model_validate(driver).model_dump()
+    out["phone"] = f"{driver.phone[:3]}****{driver.phone[-3:]}" if driver.phone and len(driver.phone) > 5 else "***"
+    out["id_card"] = "********"
+    out["license_image_url"] = None
+    return DriverProfileOut(**out)
 
 
 @router.get("/{vehicle_id}/calendar", response_model=List[CarCalendarEntryOut])
@@ -202,11 +273,14 @@ def list_vehicle_calendar(
 def upsert_vehicle_calendar_entry(
     vehicle_id: int,
     payload: CarCalendarEntryUpsert,
+    principal: Principal = Depends(require_principal),
     db: Session = Depends(get_db),
 ):
     dal = VehicleDAL(db)
-    if not dal.get_by_id(vehicle_id):
-        raise HTTPException(status_code=404, detail="Không tìm thấy xe.")
+    vehicle = dal.get_by_id(vehicle_id)
+    if not vehicle:
+        raise HTTPException(status_code=404, detail="Không tìm thấy thông tin xe.")
+    assert_can_manage_vehicle(principal, vehicle)
     with transaction_scope(db):
         return dal.upsert_calendar_entry(
             vehicle_id=vehicle_id,
@@ -221,6 +295,7 @@ def upsert_vehicle_calendar_entry(
 def upsert_vehicle_calendar_range(
     vehicle_id: int,
     payload: CarCalendarBulkUpsert,
+    principal: Principal = Depends(require_principal),
     db: Session = Depends(get_db),
 ):
     if payload.end_date < payload.start_date:
@@ -228,8 +303,10 @@ def upsert_vehicle_calendar_range(
     if (payload.end_date - payload.start_date).days > 90:
         raise HTTPException(status_code=400, detail="Chỉ cho phép thiết lập lịch tối đa 90 ngày mỗi lần.")
     dal = VehicleDAL(db)
-    if not dal.get_by_id(vehicle_id):
-        raise HTTPException(status_code=404, detail="Không tìm thấy xe.")
+    vehicle = dal.get_by_id(vehicle_id)
+    if not vehicle:
+        raise HTTPException(status_code=404, detail="Không tìm thấy thông tin xe.")
+    assert_can_manage_vehicle(principal, vehicle)
     with transaction_scope(db):
         return dal.upsert_calendar_range(
             vehicle_id=vehicle_id,
@@ -277,7 +354,7 @@ def join_vehicle_waitlist(
 ):
     vehicle = VehicleDAL(db).get_by_id(vehicle_id)
     if not vehicle:
-        raise HTTPException(status_code=404, detail="Không tìm thấy xe.")
+        raise HTTPException(status_code=404, detail="Không tìm thấy thông tin xe.")
     with transaction_scope(db):
         item = VehicleWaitlist(
             vehicle_id=vehicle_id,

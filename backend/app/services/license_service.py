@@ -9,7 +9,7 @@ from app.dal.auth_dal import AuthDAL
 from app.dal.license_dal import LicenseRuleDAL
 from app.dal.notification_dal import NotificationDAL
 from app.models.entities import Customer, Vehicle
-from app.models.enums import LicenseVerificationStatus
+from app.models.enums import LICENSE_STATUS_VI, LicenseVerificationStatus
 
 # Thứ bậc hạng GPLX theo Điều 57 Luật Trật tự, an toàn giao thông đường bộ 2024 (hiệu lực 01/01/2025)
 # Kèm điều khoản chuyển tiếp cho GPLX mẫu cũ còn thời hạn (B1 -> B_AUTO, B2 -> B, E -> D2)
@@ -44,10 +44,10 @@ class LicenseService:
             return ""
         clean = raw_class.strip().upper().replace(" ", "_")
         if clean not in LICENSE_RANK_MAP:
-            valid_list = ", ".join(["B_AUTO", "B", "C1", "C", "D1", "D2", "D"])
+            valid_list = "B (số tự động), B, C1, C, D1, D2, D"
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Hạng GPLX '{raw_class}' không hợp lệ theo Luật TTATGTĐB 2024. Chấp nhận: {valid_list}.",
+                detail=f"Hạng bằng lái '{raw_class}' không hợp lệ theo quy định hiện hành. Các hạng được hỗ trợ: {valid_list}.",
             )
         return clean
 
@@ -148,16 +148,17 @@ class LicenseService:
         """
         if not customer or customer.license_status != LicenseVerificationStatus.VERIFIED:
             cur_st = customer.license_status.value if customer else "UNSUBMITTED"
+            cur_vi = LICENSE_STATUS_VI.get(cur_st, "chưa được xác thực")
             reason_note = (
-                f" (Lý do từ chối trước đó: {customer.license_reject_reason})"
+                f" (Lý do cần bổ sung: {customer.license_reject_reason})"
                 if customer and customer.license_status == LicenseVerificationStatus.REJECTED and customer.license_reject_reason
                 else ""
             )
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=(
-                    f"Bạn chưa thể đặt xe tự lái vì GPLX chưa được xác thực (trạng thái: {cur_st}){reason_note}. "
-                    "Vui lòng gửi GPLX trong Hồ sơ khách hàng để Admin duyệt, hoặc chọn thuê xe Có tài xế."
+                    f"Bạn chưa thể đặt xe tự lái vì bằng lái xe hiện ở trạng thái '{cur_vi}'{reason_note}. "
+                    "Vui lòng gửi ảnh bằng lái trong mục Hồ sơ cá nhân để Ban quản trị xác thực, hoặc chọn hình thức Thuê xe có tài xế."
                 ),
             )
 

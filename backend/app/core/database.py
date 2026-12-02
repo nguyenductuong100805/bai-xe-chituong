@@ -23,10 +23,12 @@ _engine_kwargs = {"echo": False}
 if _is_sqlite:
     _engine_kwargs["connect_args"] = {"check_same_thread": False, "timeout": 10}
 else:
+    # Tối ưu tốc độ phản hồi trên Vercel + Supabase PostgreSQL: tái sử dụng kết nối ấm thay vì mở SSL mới mỗi request
     _engine_kwargs["pool_pre_ping"] = True
+    _engine_kwargs["pool_size"] = 2 if os.environ.get("VERCEL") else 5
+    _engine_kwargs["max_overflow"] = 3 if os.environ.get("VERCEL") else 10
+    _engine_kwargs["pool_recycle"] = 180
     _engine_kwargs["connect_args"] = {"connect_timeout": 8}
-    if os.environ.get("VERCEL"):
-        _engine_kwargs["poolclass"] = NullPool
 
 
 @event.listens_for(Engine, "connect")

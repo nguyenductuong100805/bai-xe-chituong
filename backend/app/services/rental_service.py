@@ -22,6 +22,9 @@ from app.models.entities import (
     TripExtension,
 )
 from app.models.enums import (
+    CONTRACT_STATUS_VI,
+    LISTING_STATUS_VI,
+    ChauffeurPackage,
     ContractStatus,
     ExtensionStatus,
     ListingStatus,
@@ -277,6 +280,9 @@ class RentalService:
             options=QuoteOptions(
                 rental_type=payload.rental_type or vehicle.rental_type,
                 pricing_mode=payload.pricing_mode,
+                chauffeur_package=payload.chauffeur_package,
+                estimated_trip_km=payload.estimated_trip_km,
+                overnight_nights=payload.overnight_nights,
                 include_insurance=payload.include_insurance,
                 delivery_distance_km=payload.delivery_distance_km,
                 promo_code=payload.promo_code,
@@ -313,16 +319,31 @@ class RentalService:
 
             # Kiểm tra trạng thái duyệt tin đăng (listing_status) cho luồng khách đặt online
             if not payload.auto_handover and vehicle.listing_status != ListingStatus.APPROVED:
+                listing_vi = LISTING_STATUS_VI.get(vehicle.listing_status.value, "chưa sẵn sàng")
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
-                    detail=f"Xe hiện chưa được mở cho thuê công khai (trạng thái tin đăng: {vehicle.listing_status.value}).",
+                    detail=f"Xe hiện chưa mở nhận khách trên sàn ({listing_vi}).",
                 )
 
             if vehicle.status == VehicleStatus.MAINTENANCE:
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
-                    detail="Xe đang bảo trì, không thể đặt thuê.",
+                    detail="Xe đang bảo dưỡng định kỳ, tạm thời chưa thể nhận chuyến mới.",
                 )
+
+            # Kiểm tra yêu cầu điểm đón - điểm đến khi chọn gói xe có tài xế
+            if (
+                payload.rental_type == RentalType.WITH_DRIVER
+                and payload.chauffeur_package != ChauffeurPackage.NONE
+                and not payload.auto_handover
+            ):
+                if not (payload.pickup_location and payload.pickup_location.strip()) or not (
+                    payload.dropoff_location and payload.dropoff_location.strip()
+                ):
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="Vui lòng nhập đầy đủ Điểm đón và Điểm đến cho chuyến thuê xe có tài xế.",
+                    )
 
             customer = self.customer_dal.get_by_phone(payload.customer_phone)
 
@@ -340,14 +361,57 @@ class RentalService:
                     detail=f"Chủ xe đã chặn lịch bận vào ngày {blocked_str}. Vui lòng chọn khung giờ khác.",
                 )
 
-            if self.contract_dal.has_overlapping_active_contract(vehicle.id, start_dt, end_dt):
+            overlap_car = self.contract_dal.find_overlapping_active_contract(
+                vehicle.id, start_dt, end_dt
+            )
+            if overlap_car:
+                busy_from = (
+                    overlap_car.start_datetime.strftime("%H:%M %d/%m/%Y")
+                    if overlap_car.start_datetime
+                    else overlap_car.start_date.strftime("%d/%m/%Y")
+                )
+                busy_to = (
+                    overlap_car.expected_end_datetime.strftime("%H:%M %d/%m/%Y")
+                    if overlap_car.expected_end_datetime
+                    else overlap_car.expected_end_date.strftime("%d/%m/%Y")
+                )
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
                     detail=(
-                        "Xe đã có đơn giữ lịch trùng khoảng ngày giờ này. "
-                        "Bạn có thể chọn khung giờ nối tiếp hoặc đăng ký vào Hàng chờ."
+                        f"Xe đã kín lịch từ {busy_from} đến {busy_to} (đơn {overlap_car.contract_code}). "
+                        "Vui lòng chọn ngày giờ khác hoặc đăng ký vào Hàng chờ."
                     ),
                 )
+
+            overlap_cust = self.contract_dal.find_overlapping_customer_contract(
+                customer_phone=payload.customer_phone,
+                customer_id=customer.id if customer else None,
+                start_dt=start_dt,
+                end_dt=end_dt,
+            )
+            if overlap_cust:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=(
+                        f"Bạn đang có đơn thuê xe {overlap_cust.contract_code} trùng khung giờ này. "
+                        "Mỗi khách hàng chỉ được đặt và điều khiển 1 xe trong cùng một thời điểm."
+                    ),
+                )
+
+            if payload.rental_type == RentalType.WITH_DRIVER and vehicle.driver_id:
+                overlap_drv = self.contract_dal.find_overlapping_driver_chauffeur_contract(
+                    driver_id=vehicle.driver_id,
+                    start_dt=start_dt,
+                    end_dt=end_dt,
+                )
+                if overlap_drv:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail=(
+                            f"Tài xế phụ trách xe này đang có lịch lái chuyến {overlap_drv.contract_code} "
+                            "trùng thời gian bạn chọn. Vui lòng chọn khung giờ khác hoặc xe khác."
+                        ),
+                    )
 
             policies = self.policy_dal.get_policy_map()
             cal_map = self.vehicle_dal.get_calendar_map(
@@ -367,6 +431,9 @@ class RentalService:
                 options=QuoteOptions(
                     rental_type=payload.rental_type,
                     pricing_mode=payload.pricing_mode,
+                    chauffeur_package=payload.chauffeur_package,
+                    estimated_trip_km=payload.estimated_trip_km,
+                    overnight_nights=payload.overnight_nights,
                     include_insurance=payload.include_insurance,
                     delivery_distance_km=payload.delivery_distance_km,
                     promo_code=payload.promo_code,
@@ -418,12 +485,29 @@ class RentalService:
                 approval_deadline = None
                 deposit_deadline = now + timedelta(minutes=deposit_timeout_min)
 
+            effective_collateral = (
+                "NONE"
+                if payload.rental_type == RentalType.WITH_DRIVER
+                else ("NONE" if vehicle.no_collateral else payload.collateral_type)
+            )
+            effective_chauffeur_pkg = (
+                ChauffeurPackage(quote.chauffeur_package)
+                if payload.rental_type == RentalType.WITH_DRIVER
+                else ChauffeurPackage.NONE
+            )
+
             contract = RentalContract(
                 contract_code=code,
                 vehicle_id=vehicle.id,
                 customer_id=customer.id,
                 rental_type=payload.rental_type,
                 pricing_mode=payload.pricing_mode,
+                chauffeur_package=effective_chauffeur_pkg,
+                pickup_location=payload.pickup_location.strip() if payload.pickup_location else None,
+                dropoff_location=payload.dropoff_location.strip() if payload.dropoff_location else None,
+                estimated_trip_km=payload.estimated_trip_km if payload.rental_type == RentalType.WITH_DRIVER else 0,
+                overnight_nights=payload.overnight_nights if payload.rental_type == RentalType.WITH_DRIVER else 0,
+                overnight_fee=quote.overnight_fee,
                 start_date=payload.start_date,
                 expected_end_date=payload.expected_end_date,
                 start_datetime=start_dt,
@@ -441,7 +525,7 @@ class RentalService:
                 delivery_fee=quote.delivery_fee,
                 promo_code=quote.promo_code,
                 discount_amount=quote.promo_discount,
-                collateral_type=payload.collateral_type,
+                collateral_type=effective_collateral,
                 deposit_amount=quote.deposit_amount,
                 remaining_amount_on_pickup=quote.remaining_amount_on_pickup,
                 deposit_proof_image_url=payload.deposit_proof_image_url if vehicle.instant_book else None,
@@ -493,7 +577,8 @@ class RentalService:
                 self.contract_dal.update(contract)
                 self.contract_dal.add_state_log(c_log)
 
-            # Thông báo in-app cho Chủ xe & Khách hàng
+            # Thông báo in-app cho Chủ xe & Khách hàng (tiếng Việt dễ hiểu, không lộ mã nội bộ)
+            status_vi = CONTRACT_STATUS_VI.get(contract.status.value, "Mới khởi tạo")
             if vehicle.driver_id:
                 self.notif_dal.push(
                     recipient_role="DRIVER",
@@ -503,8 +588,8 @@ class RentalService:
                     vehicle_id=vehicle.id,
                     title=f"Đơn đặt xe mới ({code})",
                     message=(
-                        f"Khách {customer.full_name} vừa tạo đơn cho xe {vehicle.license_plate} "
-                        f"(trạng thái: {contract.status.value})."
+                        f"Khách {customer.full_name} vừa đặt xe {vehicle.license_plate} "
+                        f"({status_vi})."
                     ),
                 )
             self.notif_dal.push(
@@ -514,7 +599,7 @@ class RentalService:
                 contract_id=contract.id,
                 vehicle_id=vehicle.id,
                 title=f"Đã tạo đơn {code}",
-                message=f"Đơn thuê xe {vehicle.brand} {vehicle.model} đang ở trạng thái {contract.status.value}.",
+                message=f"Đơn thuê xe {vehicle.brand} {vehicle.model} hiện đang ở bước: {status_vi}.",
             )
 
             contract_id = contract.id
@@ -543,8 +628,20 @@ class RentalService:
             ):
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
-                    detail="Khung giờ này đã có đơn khác giữ lịch. Không thể duyệt đơn này.",
+                    detail="Khung giờ này xe đã kín lịch bởi đơn khác. Không thể duyệt đơn này.",
                 )
+
+            if contract.rental_type == RentalType.WITH_DRIVER and contract.vehicle and contract.vehicle.driver_id:
+                if self.contract_dal.find_overlapping_driver_chauffeur_contract(
+                    driver_id=contract.vehicle.driver_id,
+                    start_dt=start_dt,
+                    end_dt=end_dt,
+                    exclude_contract_id=contract.id,
+                ):
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail="Bạn đang có một chuyến lái xe khác trùng khung giờ này, không thể nhận chạy 2 xe cùng lúc.",
+                    )
 
             try:
                 _, _, approve_log = BookingStateMachine.apply_transition(
@@ -748,11 +845,12 @@ class RentalService:
             raise HTTPException(status_code=404, detail="Không tìm thấy hợp đồng.")
 
         if not BookingStateMachine.can_transition(contract.status, BookingTrigger.START_TRIP):
+            cur_vi = CONTRACT_STATUS_VI.get(contract.status.value, "hiện tại")
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=(
-                    f"Không thể bàn giao xe khi đơn đang ở trạng thái '{contract.status.value}'. "
-                    "Đơn phải được xác nhận cọc (CONFIRMED) trước khi bàn giao xe."
+                    f"Chưa thể bàn giao xe khi đơn đang ở bước '{cur_vi}'. "
+                    "Đơn cần được xác nhận tiền cọc giữ lịch trước khi giao xe."
                 ),
             )
 
@@ -842,7 +940,7 @@ class RentalService:
         if contract.status != ContractStatus.ACTIVE:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail="Chỉ có thể yêu cầu gia hạn khi chuyến xe đang chạy (ACTIVE).",
+                detail="Chỉ có thể yêu cầu gia hạn thêm ngày khi xe đang trong chuyến đi.",
             )
 
         prev_end_dt = contract.expected_end_datetime or _combine_date_time(
@@ -1162,7 +1260,7 @@ class RentalService:
             else:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Chế độ hủy phải là IMMEDIATE hoặc NEGOTIATE.",
+                    detail="Vui lòng chọn hình thức hủy chuyến hợp lệ (hủy ngay hoặc gửi thương lượng hoàn cọc).",
                 )
 
         return self.contract_dal.get_detailed(contract.id)
@@ -1326,9 +1424,10 @@ class RentalService:
         if not contract:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy hợp đồng.")
         if not BookingStateMachine.can_transition(contract.status, BookingTrigger.COMPLETE_TRIP):
+            cur_vi = CONTRACT_STATUS_VI.get(contract.status.value, "hiện tại")
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail=f"Không thể nghiệm thu trả xe khi đơn đang ở trạng thái '{contract.status.value}'.",
+                detail=f"Không thể nghiệm thu trả xe khi đơn đang ở bước '{cur_vi}'.",
             )
 
         policies = self.policy_dal.get_policy_map()
@@ -1430,14 +1529,14 @@ class RentalService:
         if contract.status != ContractStatus.COMPLETED:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail="Chỉ được phép gửi đánh giá sau khi chuyến đi đã hoàn tất (COMPLETED).",
+                detail="Chỉ được gửi đánh giá sau khi chuyến đi đã trả xe và hoàn tất quyết toán.",
             )
 
         role = payload.reviewer_role.strip().upper()
         if role == "DRIVER":
             role = "OWNER"
         if role not in ("CUSTOMER", "OWNER"):
-            raise HTTPException(status_code=400, detail="reviewer_role phải là CUSTOMER hoặc OWNER.")
+            raise HTTPException(status_code=400, detail="Vai trò người đánh giá không hợp lệ.")
 
         eval_now = now or datetime.now()
         window_days = int(self.policy_dal.get_float("review_window_days") or 14)
@@ -1456,12 +1555,28 @@ class RentalService:
 
         with transaction_scope(self.db):
             target_cid = contract.customer_id if role == "OWNER" else None
+            author_uname = payload.author_username
+            author_avt = payload.author_avatar_url
+            if not author_uname:
+                if role == "CUSTOMER":
+                    acc = self.auth_dal.get_account_by_customer_id(contract.customer_id)
+                    if acc:
+                        author_uname = acc.username
+                        author_avt = author_avt or acc.avatar_url
+                elif contract.vehicle and contract.vehicle.driver_id:
+                    acc = self.auth_dal.get_account_by_driver_id(contract.vehicle.driver_id)
+                    if acc:
+                        author_uname = acc.username
+                        author_avt = author_avt or acc.avatar_url
+
             review = Review(
                 vehicle_id=contract.vehicle_id,
                 contract_id=contract.id,
                 reviewer_role=role,
                 target_customer_id=target_cid,
                 author_name=payload.author_name,
+                author_username=author_uname,
+                author_avatar_url=author_avt,
                 rating=payload.rating,
                 comment=payload.comment,
                 created_at=eval_now,

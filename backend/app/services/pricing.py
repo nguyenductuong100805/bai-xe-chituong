@@ -7,13 +7,16 @@ from fastapi import HTTPException, status
 
 from app.core.config import DEFAULT_POLICY_CONFIGS, FIXED_HOLIDAYS_MMDD
 from app.models.entities import CarCalendar, PromoCode, Vehicle
-from app.models.enums import PricingMode, RentalType
+from app.models.enums import ChauffeurPackage, PricingMode, RentalType
 
 
 @dataclass
 class QuoteOptions:
     rental_type: RentalType = RentalType.SELF_DRIVE
     pricing_mode: PricingMode = PricingMode.DAILY
+    chauffeur_package: ChauffeurPackage = ChauffeurPackage.NONE
+    estimated_trip_km: int = 0
+    overnight_nights: int = 0
     include_insurance: bool = True
     delivery_distance_km: int = 0
     promo_code: Optional[str] = None
@@ -44,6 +47,9 @@ class QuoteResult:
     base_rental_fee: float
     duration_discount: float
     driver_fee: float
+    overnight_fee: float
+    chauffeur_package: str
+    collateral_required: bool
     insurance_fee: float
     delivery_fee: float
     platform_service_fee: float
@@ -103,18 +109,18 @@ def _evaluate_promo(
     if not promo or not promo.is_active:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Mã khuyến mãi '{clean}' không tồn tại hoặc đã ngừng hoạt động.",
+            detail=f"Mã khuyến mãi '{clean}' không tồn tại hoặc đã ngừng áp dụng.",
         )
 
     if promo.valid_from and now < promo.valid_from:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Mã khuyến mãi '{clean}' chưa đến thời gian áp dụng.",
+            detail=f"Mã khuyến mãi '{clean}' chưa đến thời gian mở áp dụng.",
         )
     if promo.valid_until and now > promo.valid_until:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Mã khuyến mãi '{clean}' đã hết hạn sử dụng.",
+            detail=f"Mã khuyến mãi '{clean}' đã hết thời hạn sử dụng.",
         )
     if promo.usage_limit is not None and (promo.used_count or 0) >= promo.usage_limit:
         raise HTTPException(
@@ -126,7 +132,7 @@ def _evaluate_promo(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=(
                 f"Mã '{clean}' yêu cầu giá trị đơn tối thiểu "
-                f"{int(promo.min_order_value):,}đ (hiện tại {int(subtotal):,}đ)."
+                f"{int(promo.min_order_value):,}đ (đơn hiện tại là {int(subtotal):,}đ)."
             ),
         )
 
@@ -154,8 +160,9 @@ def compute_quote(
     now: Optional[datetime] = None,
 ) -> QuoteResult:
     """
-    Bộ tính giá thống nhất dùng chung cho API tạm tính (`POST /api/contracts/quote`)
-    và lúc khởi tạo đơn đặt xe (`RentalService.create_contract_and_handover`).
+    Bộ tính giá thống nhất dùng chung cho API tạm tính (`POST /api/contracts/quote`),
+    lúc tạo đơn đặt xe và lúc tính tiền gia hạn chuyến.
+    Hỗ trợ đầy đủ xe tự lái & các gói xe có tài xế (nội thành giờ/ngày, liên tỉnh km/chuyến, qua đêm).
     """
     if end <= start:
         raise HTTPException(
@@ -209,11 +216,82 @@ def compute_quote(
 
     daily_items: List[DailyPriceItem] = []
     breakdown: List[BreakdownLine] = []
+    driver_fee = 0.0
+    overnight_fee = 0.0
+    duration_discount = 0.0
 
-    if opts.pricing_mode == PricingMode.MONTHLY:
+    is_with_driver = opts.rental_type == RentalType.WITH_DRIVER
+    effective_pkg = (
+        (opts.chauffeur_package if opts.chauffeur_package != ChauffeurPackage.NONE else ChauffeurPackage.CITY_DAILY)
+        if is_with_driver
+        else ChauffeurPackage.NONE
+    )
+    collateral_required = False if is_with_driver else (not bool(car.no_collateral))
+
+    # --- Nhánh 1: Gói có tài xế tính riêng (Nội thành theo giờ / Liên tỉnh theo km) ---
+    if is_with_driver and effective_pkg == ChauffeurPackage.CITY_HOURLY:
+        billed_hours = max(4, math.ceil(total_hours))
+        hourly_car_rate = round(float(car.daily_rate) / 10.0)
+        hourly_driver_rate = (
+            float(car.chauffeur_hourly_rate)
+            if (car.chauffeur_hourly_rate and car.chauffeur_hourly_rate > 0)
+            else float(pol.get("default_chauffeur_hourly_rate", 150000.0))
+        )
+        base_rental_fee = float(billed_hours * hourly_car_rate)
+        driver_fee = float(billed_hours * hourly_driver_rate)
+        breakdown.append(
+            BreakdownLine(
+                code="CHAUFFEUR_CITY_HOURLY_CAR",
+                label=f"Gói xe nội thành theo giờ ({billed_hours} giờ × {int(hourly_car_rate):,}đ)",
+                amount=base_rental_fee,
+                kind="CHARGE",
+            )
+        )
+        breakdown.append(
+            BreakdownLine(
+                code="DRIVER_FEE",
+                label=f"Phí tài xế phục vụ theo giờ ({billed_hours} giờ × {int(hourly_driver_rate):,}đ)",
+                amount=driver_fee,
+                kind="CHARGE",
+            )
+        )
+
+    elif is_with_driver and effective_pkg == ChauffeurPackage.INTERCITY_KM:
+        est_km = int(opts.estimated_trip_km or 0)
+        if est_km <= 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Vui lòng nhập quãng đường dự kiến (km) khi chọn gói Liên tỉnh tính theo km.",
+            )
+        per_km_rate = (
+            float(car.chauffeur_intercity_per_km)
+            if (car.chauffeur_intercity_per_km and car.chauffeur_intercity_per_km > 0)
+            else float(pol.get("default_chauffeur_intercity_per_km", 12000.0))
+        )
+        daily_driver = float(car.driver_daily_fee) if car.driver_daily_fee > 0 else 500000.0
+        base_rental_fee = float(est_km * per_km_rate)
+        driver_fee = float(daily_driver * billable_days)
+        breakdown.append(
+            BreakdownLine(
+                code="CHAUFFEUR_INTERCITY_KM",
+                label=f"Cước xe liên tỉnh theo quãng đường ({est_km} km × {int(per_km_rate):,}đ/km)",
+                amount=base_rental_fee,
+                kind="CHARGE",
+            )
+        )
+        breakdown.append(
+            BreakdownLine(
+                code="DRIVER_FEE",
+                label=f"Phí tài xế đường dài ({billable_days} ngày)",
+                amount=driver_fee,
+                kind="CHARGE",
+            )
+        )
+
+    # --- Nhánh 2: Thuê theo tháng ---
+    elif opts.pricing_mode == PricingMode.MONTHLY:
         months = max(1, math.ceil(billable_days / 30))
         base_rental_fee = float(car.monthly_rate * months)
-        duration_discount = 0.0
         breakdown.append(
             BreakdownLine(
                 code="BASE_MONTHLY",
@@ -222,6 +300,19 @@ def compute_quote(
                 kind="CHARGE",
             )
         )
+        if is_with_driver:
+            daily_driver = float(car.driver_daily_fee) if car.driver_daily_fee > 0 else 500000.0
+            driver_fee = float(daily_driver * billable_days)
+            breakdown.append(
+                BreakdownLine(
+                    code="DRIVER_FEE",
+                    label=f"Phí tài xế phục vụ ({billable_days} ngày)",
+                    amount=driver_fee,
+                    kind="CHARGE",
+                )
+            )
+
+    # --- Nhánh 3: Thuê theo ngày (Tự lái / Nội thành theo ngày / Liên tỉnh trọn gói chuyến) ---
     else:
         day_sum = 0.0
         for idx in range(billable_days):
@@ -261,7 +352,7 @@ def compute_quote(
                 breakdown.append(
                     BreakdownLine(
                         code="MONTHLY_DISCOUNT",
-                        label=f"Giảm giá thuê dài hạn ≥ {monthly_min} ngày ({int(rate * 100)}%)",
+                        label=f"Giảm giá thuê dài hạn từ {monthly_min} ngày ({int(rate * 100)}%)",
                         amount=duration_discount,
                         kind="DISCOUNT",
                     )
@@ -273,24 +364,50 @@ def compute_quote(
                 breakdown.append(
                     BreakdownLine(
                         code="WEEKLY_DISCOUNT",
-                        label=f"Giảm giá thuê theo tuần ≥ {weekly_min} ngày ({int(rate * 100)}%)",
+                        label=f"Giảm giá thuê theo tuần từ {weekly_min} ngày ({int(rate * 100)}%)",
                         amount=duration_discount,
                         kind="DISCOUNT",
                     )
                 )
-        else:
-            duration_discount = 0.0
 
-    # Phụ phí tài xế
-    driver_fee = 0.0
-    if opts.rental_type == RentalType.WITH_DRIVER:
-        daily_driver = car.driver_daily_fee if car.driver_daily_fee > 0 else 500000.0
-        driver_fee = float(daily_driver * billable_days)
+        if is_with_driver:
+            daily_driver = float(car.driver_daily_fee) if car.driver_daily_fee > 0 else 500000.0
+            if effective_pkg == ChauffeurPackage.INTERCITY_TRIP:
+                trip_driver_rate = daily_driver + 150000.0
+                driver_fee = float(trip_driver_rate * billable_days)
+                breakdown.append(
+                    BreakdownLine(
+                        code="DRIVER_FEE",
+                        label=f"Phí tài xế trọn gói liên tỉnh ({billable_days} ngày)",
+                        amount=driver_fee,
+                        kind="CHARGE",
+                    )
+                )
+            else:
+                driver_fee = float(daily_driver * billable_days)
+                breakdown.append(
+                    BreakdownLine(
+                        code="DRIVER_FEE",
+                        label=f"Phí tài xế phục vụ ({billable_days} ngày)",
+                        amount=driver_fee,
+                        kind="CHARGE",
+                    )
+                )
+
+    # Phụ phí tài xế lưu trú qua đêm (chỉ áp dụng khi thuê có tài xế)
+    if is_with_driver and int(opts.overnight_nights or 0) > 0:
+        nights = int(opts.overnight_nights)
+        per_night_fee = (
+            float(car.driver_overnight_fee)
+            if (car.driver_overnight_fee and car.driver_overnight_fee > 0)
+            else float(pol.get("default_driver_overnight_fee", 350000.0))
+        )
+        overnight_fee = float(nights * per_night_fee)
         breakdown.append(
             BreakdownLine(
-                code="DRIVER_FEE",
-                label=f"Phí tài xế phục vụ ({billable_days} ngày)",
-                amount=driver_fee,
+                code="DRIVER_OVERNIGHT",
+                label=f"Phụ phí tài xế lưu trú qua đêm ({nights} đêm × {int(per_night_fee):,}đ)",
+                amount=overnight_fee,
                 kind="CHARGE",
             )
         )
@@ -348,14 +465,14 @@ def compute_quote(
         breakdown.append(
             BreakdownLine(
                 code="PLATFORM_SERVICE_FEE",
-                label=f"Phí dịch vụ sàn ({int(service_fee_rate * 100)}%)",
+                label=f"Phí dịch vụ nền tảng ({int(service_fee_rate * 100)}%)",
                 amount=platform_service_fee,
                 kind="CHARGE",
             )
         )
 
     subtotal_before_promo = (
-        net_rental + driver_fee + insurance_fee + delivery_fee + platform_service_fee
+        net_rental + driver_fee + overnight_fee + insurance_fee + delivery_fee + platform_service_fee
     )
 
     # Mã khuyến mãi
@@ -377,10 +494,20 @@ def compute_quote(
     deposit_amount = float(round(total_amount * deposit_rate))
     remaining_amount = float(max(0.0, total_amount - deposit_amount))
 
+    if is_with_driver:
+        breakdown.append(
+            BreakdownLine(
+                code="NO_COLLATERAL_CHAUFFEUR",
+                label="Miễn thế chấp tài sản (Chuyến xe có tài xế đưa đón)",
+                amount=0.0,
+                kind="SUMMARY",
+            )
+        )
+
     breakdown.append(
         BreakdownLine(
             code="TOTAL_AMOUNT",
-            label="Tổng cộng tiền thuê",
+            label="Tổng cộng tiền chuyến đi",
             amount=total_amount,
             kind="SUMMARY",
         )
@@ -388,7 +515,7 @@ def compute_quote(
     breakdown.append(
         BreakdownLine(
             code="DEPOSIT_AMOUNT",
-            label=f"Tiền cọc giữ chỗ ({int(deposit_rate * 100)}%)",
+            label=f"Tiền cọc giữ lịch ({int(deposit_rate * 100)}%)",
             amount=deposit_amount,
             kind="SUMMARY",
         )
@@ -396,7 +523,7 @@ def compute_quote(
     breakdown.append(
         BreakdownLine(
             code="REMAINING_ON_PICKUP",
-            label="Thanh toán phần còn lại khi nhận xe",
+            label="Thanh toán phần còn lại khi bắt đầu chuyến",
             amount=remaining_amount,
             kind="SUMMARY",
         )
@@ -411,6 +538,9 @@ def compute_quote(
         base_rental_fee=base_rental_fee,
         duration_discount=duration_discount,
         driver_fee=driver_fee,
+        overnight_fee=overnight_fee,
+        chauffeur_package=effective_pkg.value,
+        collateral_required=collateral_required,
         insurance_fee=insurance_fee,
         delivery_fee=delivery_fee,
         platform_service_fee=platform_service_fee,

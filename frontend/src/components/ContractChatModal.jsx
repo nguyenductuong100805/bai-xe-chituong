@@ -1,50 +1,93 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { CheckCircle2, MessageSquare, Send, X, XCircle } from "lucide-react";
 import { api } from "../api/client";
-import { formatVND } from "../utils/format";
+import { ROLE_LABEL_VI, formatVND } from "../utils/format";
 
 export default function ContractChatModal({
   contract,
-  actorRole, // "CUSTOMER" | "DRIVER" | "ADMIN"
+  actorRole,
   actorName,
   onClose,
   onUpdated,
 }) {
   const [messages, setMessages] = useState([]);
   const [text, setText] = useState("");
-  const [refundInput, setRefundInput] = useState(Math.round(contract.deposit_amount * 0.5));
+  const [refundInput, setRefundInput] = useState(Math.round((contract.deposit_amount || 0) * 0.5));
   const [loading, setLoading] = useState(false);
-  const endRef = useRef(null);
+  const [error, setError] = useState("");
+  const boxRef = useRef(null);
+  const lastCountRef = useRef(0);
 
-  const loadMessages = async () => {
-    const list = await api.getContractMessages(contract.id);
-    setMessages(list);
-  };
-
-  useEffect(() => {
-    loadMessages();
-    const timer = setInterval(() => {
-      loadMessages().catch(() => {});
-    }, 3000);
-    return () => clearInterval(timer);
+  const loadMessages = useCallback(async (force = false) => {
+    try {
+      const list = await api.getContractMessages(contract.id);
+      if (!Array.isArray(list)) return;
+      setMessages((prev) => {
+        if (
+          !force &&
+          prev.length === list.length &&
+          prev[prev.length - 1]?.id === list[list.length - 1]?.id
+        ) {
+          return prev;
+        }
+        return list;
+      });
+    } catch {
+      // Giữ nguyên tin nhắn đang hiển thị nếu mạng chập chờn
+    }
   }, [contract.id]);
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: "smooth" });
+    lastCountRef.current = 0;
+    loadMessages(true);
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        loadMessages(false);
+      }
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [loadMessages]);
+
+  useEffect(() => {
+    if (messages.length > lastCountRef.current && boxRef.current) {
+      boxRef.current.scrollTop = boxRef.current.scrollHeight;
+    }
+    lastCountRef.current = messages.length;
   }, [messages]);
 
   const handleSend = async (e) => {
     e.preventDefault();
-    if (!text.trim()) return;
+    const content = text.trim();
+    if (!content || loading) return;
+    setError("");
+
+    const tempId = `temp-${Date.now()}`;
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: tempId,
+        contract_id: contract.id,
+        sender_role: actorRole,
+        sender_name: actorName || "Tôi",
+        message: content,
+        proposed_refund_amount: null,
+        created_at: new Date().toISOString(),
+      },
+    ]);
+    setText("");
     setLoading(true);
     try {
-      await api.sendContractMessage(contract.id, {
+      const saved = await api.sendContractMessage(contract.id, {
         sender_role: actorRole,
-        sender_name: actorName,
-        message: text.trim(),
+        sender_name: actorName || "Thành viên",
+        message: content,
       });
-      setText("");
-      await loadMessages();
+      setMessages((prev) => prev.map((m) => (m.id === tempId ? saved : m)));
+      onUpdated?.();
+    } catch (err) {
+      setMessages((prev) => prev.filter((m) => m.id !== tempId));
+      setText(content);
+      setError(err.message);
     } finally {
       setLoading(false);
     }
@@ -52,15 +95,18 @@ export default function ContractChatModal({
 
   const handleResolve = async (accept) => {
     setLoading(true);
+    setError("");
     try {
       await api.resolveNegotiation(contract.id, {
         accept,
         refund_amount: accept ? Number(refundInput) : 0,
-        note: accept ? "Đã thống nhất hủy cuốc qua thương lượng." : "Không đồng ý hủy cuốc.",
+        note: accept ? "Đã thống nhất hủy chuyến qua trao đổi." : "Không đồng ý hủy chuyến.",
         actor_name: actorName,
       });
-      await loadMessages();
+      await loadMessages(true);
       onUpdated?.();
+    } catch (err) {
+      setError(err.message);
     } finally {
       setLoading(false);
     }
@@ -69,15 +115,15 @@ export default function ContractChatModal({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
       <div className="flex h-[560px] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
-        <div className="flex items-center justify-between border-b bg-[#00236f] px-5 py-3.5 text-white">
+        <div className="flex shrink-0 items-center justify-between border-b bg-[#00236f] px-5 py-3.5 text-white">
           <div className="flex items-center gap-2">
             <MessageSquare className="h-5 w-5" />
             <div>
               <h3 className="text-sm font-bold">
-                Thương lượng & Trao đổi — {contract.contract_code}
+                Trò chuyện trực tiếp — {contract.contract_code}
               </h3>
               <p className="text-[11px] text-[#dce1ff]">
-                Cọc: {formatVND(contract.deposit_amount)} &bull; Khách: {contract.customer?.full_name}
+                Tiền cọc: {formatVND(contract.deposit_amount)} &bull; Khách: {contract.customer?.full_name}
               </p>
             </div>
           </div>
@@ -86,9 +132,15 @@ export default function ContractChatModal({
           </button>
         </div>
 
-        <div className="flex-1 space-y-2.5 overflow-y-auto bg-[#faf8ff] p-4 text-xs">
+        {error && (
+          <div className="shrink-0 border-b border-red-200 bg-red-50 px-4 py-2 text-xs font-semibold text-red-700">
+            {error}
+          </div>
+        )}
+
+        <div ref={boxRef} className="min-h-0 flex-1 space-y-2.5 overflow-y-auto bg-[#faf8ff] p-4 text-xs">
           {messages.length === 0 ? (
-            <p className="py-8 text-center text-slate-400">
+            <p className="py-12 text-center text-slate-400">
               Chưa có tin nhắn nào. Hãy bắt đầu trao đổi trực tiếp tại đây.
             </p>
           ) : (
@@ -103,10 +155,10 @@ export default function ContractChatModal({
                         : "border border-slate-200 bg-white text-slate-800"
                     }`}
                   >
-                    <div className="mb-0.5 text-[10px] font-bold opacity-75">
-                      {m.sender_name} ({m.sender_role})
+                    <div className="mb-0.5 text-[10px] font-bold opacity-80">
+                      {m.sender_name} ({ROLE_LABEL_VI[m.sender_role] || "Thành viên"})
                     </div>
-                    <div className="whitespace-pre-line">{m.message}</div>
+                    <div className="whitespace-pre-line break-words leading-relaxed">{m.message}</div>
                     {m.proposed_refund_amount !== null && m.proposed_refund_amount !== undefined && (
                       <div className="mt-1 rounded bg-emerald-500/20 px-2 py-0.5 text-[11px] font-bold">
                         Đề xuất hoàn cọc: {formatVND(m.proposed_refund_amount)}
@@ -117,13 +169,11 @@ export default function ContractChatModal({
               );
             })
           )}
-          <div ref={endRef} />
         </div>
 
-        {/* Khu vực Tài xế / Admin chốt thương lượng hủy */}
         {contract.status === "NEGOTIATING_CANCEL" && actorRole !== "CUSTOMER" && (
-          <div className="border-t border-amber-200 bg-amber-50 p-3 text-xs">
-            <div className="font-bold text-amber-900">Xử lý yêu cầu hủy cuốc của khách:</div>
+          <div className="shrink-0 border-t border-amber-200 bg-amber-50 p-3 text-xs">
+            <div className="font-bold text-amber-900">Xử lý đề nghị hủy chuyến của khách:</div>
             <div className="mt-2 flex flex-wrap items-center gap-2">
               <input
                 type="number"
@@ -138,15 +188,15 @@ export default function ContractChatModal({
                 type="button"
                 disabled={loading}
                 onClick={() => handleResolve(true)}
-                className="flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-700"
+                className="flex items-center gap-1 whitespace-nowrap rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-700"
               >
-                <CheckCircle2 className="h-3.5 w-3.5" /> Đồng ý hủy & Hoàn
+                <CheckCircle2 className="h-3.5 w-3.5" /> Đồng ý & Hoàn cọc
               </button>
               <button
                 type="button"
                 disabled={loading}
                 onClick={() => handleResolve(false)}
-                className="flex items-center gap-1 rounded-lg bg-rose-600 px-3 py-1.5 font-semibold text-white hover:bg-rose-700"
+                className="flex items-center gap-1 whitespace-nowrap rounded-lg bg-rose-600 px-3 py-1.5 font-semibold text-white hover:bg-rose-700"
               >
                 <XCircle className="h-3.5 w-3.5" /> Từ chối
               </button>
@@ -154,7 +204,7 @@ export default function ContractChatModal({
           </div>
         )}
 
-        <form onSubmit={handleSend} className="flex gap-2 border-t bg-white p-3">
+        <form onSubmit={handleSend} className="flex shrink-0 gap-2 border-t bg-white p-3">
           <input
             placeholder="Nhập tin nhắn trao đổi..."
             className="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-xs focus:border-[#00236f] focus:outline-none"
@@ -163,8 +213,8 @@ export default function ContractChatModal({
           />
           <button
             type="submit"
-            disabled={loading || !text.trim()}
-            className="flex items-center gap-1 rounded-xl bg-[#00236f] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1e3a8a] disabled:opacity-40"
+            disabled={!text.trim()}
+            className="flex items-center gap-1 whitespace-nowrap rounded-xl bg-[#00236f] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1e3a8a] disabled:opacity-40"
           >
             <Send className="h-3.5 w-3.5" /> Gửi
           </button>
