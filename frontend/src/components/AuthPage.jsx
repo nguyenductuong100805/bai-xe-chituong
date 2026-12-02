@@ -2,14 +2,13 @@ import { useState } from "react";
 import { Car, ShieldCheck, Upload, User, Users } from "lucide-react";
 import { api } from "../api/client";
 
-const ROLES = [
-  { id: "ADMIN", label: "Quản trị viên (Admin)", icon: ShieldCheck },
+const PUBLIC_ROLES = [
   { id: "CUSTOMER", label: "Khách hàng", icon: User },
   { id: "DRIVER", label: "Tài xế đối tác", icon: Users },
 ];
 
-export default function AuthPage({ onLoginSuccess }) {
-  const [role, setRole] = useState("ADMIN");
+export default function AuthPage({ isAdminRoute = false, onLoginSuccess }) {
+  const [role, setRole] = useState(isAdminRoute ? "ADMIN" : "CUSTOMER");
   const [mode, setMode] = useState("LOGIN"); // LOGIN | REGISTER
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -110,33 +109,40 @@ export default function AuthPage({ onLoginSuccess }) {
         </div>
 
         <div className="p-6 sm:p-8">
-          {/* Role Selector */}
-          <div className="mb-6">
-            <label className="mb-2 block text-xs font-bold uppercase tracking-wider text-slate-500">
-              Chọn vai trò đăng nhập
-            </label>
-            <div className="grid grid-cols-3 gap-2.5">
-              {ROLES.map((r) => {
-                const Icon = r.icon;
-                const active = role === r.id;
-                return (
-                  <button
-                    key={r.id}
-                    type="button"
-                    onClick={() => handleSelectRole(r.id)}
-                    className={`flex flex-col items-center gap-1.5 rounded-2xl border p-3 text-xs font-bold transition ${
-                      active
-                        ? "border-[#00236f] bg-[#f2f3ff] text-[#00236f]"
-                        : "border-slate-200 text-slate-600 hover:bg-slate-50"
-                    }`}
-                  >
-                    <Icon className="h-5 w-5" />
-                    <span className="text-center">{r.label}</span>
-                  </button>
-                );
-              })}
+          {/* Role Selector (chỉ hiện Khách hàng & Tài xế ở trang ngoài; /admin vào thẳng form Admin) */}
+          {isAdminRoute ? (
+            <div className="mb-5 flex items-center gap-2.5 rounded-2xl border border-[#00236f]/20 bg-[#f2f3ff] px-4 py-3 text-sm font-bold text-[#00236f]">
+              <ShieldCheck className="h-5 w-5" />
+              <span>Cổng Quản trị viên (Admin)</span>
             </div>
-          </div>
+          ) : (
+            <div className="mb-6">
+              <label className="mb-2 block text-xs font-bold uppercase tracking-wider text-slate-500">
+                Chọn vai trò đăng nhập
+              </label>
+              <div className="grid grid-cols-2 gap-3">
+                {PUBLIC_ROLES.map((r) => {
+                  const Icon = r.icon;
+                  const active = role === r.id;
+                  return (
+                    <button
+                      key={r.id}
+                      type="button"
+                      onClick={() => handleSelectRole(r.id)}
+                      className={`flex flex-col items-center gap-1.5 rounded-2xl border p-3.5 text-xs font-bold transition ${
+                        active
+                          ? "border-[#00236f] bg-[#f2f3ff] text-[#00236f]"
+                          : "border-slate-200 text-slate-600 hover:bg-slate-50"
+                      }`}
+                    >
+                      <Icon className="h-5 w-5" />
+                      <span className="text-center">{r.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* Toggle Login / Register cho Khách hàng & Tài xế */}
           {role !== "ADMIN" && (

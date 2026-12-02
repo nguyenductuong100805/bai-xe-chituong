@@ -93,8 +93,10 @@ export default function App() {
     localStorage.removeItem(AUTH_STORAGE_KEY);
   };
 
+  const isAdminRoute = window.location.pathname.replace(/\/+$/, "") === "/admin";
+
   if (!auth) {
-    return <AuthPage onLoginSuccess={handleLoginSuccess} />;
+    return <AuthPage isAdminRoute={isAdminRoute} onLoginSuccess={handleLoginSuccess} />;
   }
 
   if (auth.role === "CUSTOMER") {
