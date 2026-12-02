@@ -13,7 +13,7 @@ from app.models.enums import RentalType, VehicleStatus
 
 router = APIRouter(prefix="/api/chat", tags=["AI Chatbot"])
 
-GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
 
 class ChatMessage(BaseModel):
