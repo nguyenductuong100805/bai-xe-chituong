@@ -16,13 +16,17 @@ UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Code-First: tạo bảng từ SQLAlchemy Models và đảm bảo tài khoản Admin (tienpro / 123456)
-    Base.metadata.create_all(bind=engine)
-    db = SessionLocal()
+    app.state.db_init_error = None
     try:
-        ensure_admin_account(db)
-    finally:
-        db.close()
+        # Code-First: tạo bảng từ SQLAlchemy Models và đảm bảo tài khoản Admin (tienpro / 123456)
+        Base.metadata.create_all(bind=engine)
+        db = SessionLocal()
+        try:
+            ensure_admin_account(db)
+        finally:
+            db.close()
+    except Exception as exc:
+        app.state.db_init_error = str(exc)
     yield
 
 
@@ -50,4 +54,7 @@ app.include_router(contracts.router)
 
 @app.get("/api/health")
 def health_check():
+    err = getattr(app.state, "db_init_error", None)
+    if err:
+        return {"status": "degraded", "brand": "Nhà Xe Chí Tường", "db_error": err}
     return {"status": "ok", "brand": "Nhà Xe Chí Tường"}
