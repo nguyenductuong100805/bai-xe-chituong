@@ -181,12 +181,18 @@ export default function VehicleDetailModal({ vehicleId, onClose, onBook }) {
               </div>
             </div>
 
-            {/* Phụ phí có thể phát sinh (chuẩn Mioto) */}
+            {/* Chính sách & Phụ phí từ Chủ xe */}
             <div className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4">
-              <h4 className="mb-2 text-sm font-bold text-slate-900">Phụ phí có thể phát sinh</h4>
+              <h4 className="mb-2 text-sm font-bold text-slate-900">
+                Thông tin & Phụ phí từ Chủ xe cung cấp
+              </h4>
               <div className="grid grid-cols-1 gap-2 text-xs text-slate-600 sm:grid-cols-2">
                 <div>
-                  • Phí vượt giới hạn ({detail.daily_km_limit} km/ngày):{" "}
+                  • Giới hạn quãng đường:{" "}
+                  <strong className="text-slate-900">{detail.daily_km_limit} km/ngày</strong>
+                </div>
+                <div>
+                  • Phí vượt giới hạn:{" "}
                   <strong className="text-slate-900">{formatVND(detail.extra_km_fee)}/km</strong>
                 </div>
                 <div>
@@ -194,16 +200,56 @@ export default function VehicleDetailModal({ vehicleId, onClose, onBook }) {
                   <strong className="text-slate-900">{formatVND(detail.late_hour_fee)}/giờ</strong>
                 </div>
                 <div>
-                  • Phí nhiên liệu thiếu:{" "}
-                  <strong className="text-slate-900">150.000 ₫ / 10% bình</strong>
-                </div>
-                <div>
                   • Giao xe tận nơi:{" "}
                   <strong className="text-slate-900">
-                    Miễn phí {detail.delivery_free_km}km đầu, sau đó {formatVND(detail.delivery_fee_per_km)}/km
+                    {detail.delivery_available
+                      ? `Miễn phí ${detail.delivery_free_km}km đầu, sau đó ${formatVND(detail.delivery_fee_per_km)}/km`
+                      : "Không hỗ trợ giao tận nơi (nhận tại bãi)"}
                   </strong>
                 </div>
+                {detail.owner_name && (
+                  <div>
+                    • Chủ xe đứng tên:{" "}
+                    <strong className="text-slate-900">{detail.owner_name}</strong>
+                  </div>
+                )}
+                {detail.vehicle_address && (
+                  <div>
+                    • Địa chỉ bãi đậu xe:{" "}
+                    <strong className="text-slate-900">{detail.vehicle_address}</strong>
+                  </div>
+                )}
               </div>
+              {detail.notes && (
+                <p className="mt-2 border-t border-slate-200/70 pt-2 text-xs text-slate-600">
+                  <strong>Lưu ý từ chủ xe:</strong> {detail.notes}
+                </p>
+              )}
+            </div>
+
+            {/* Nội quy chung của Sàn Nhà Xe Chí Tường */}
+            <div className="rounded-2xl border border-blue-200 bg-[#f2f3ff]/70 p-4">
+              <h4 className="mb-2 text-sm font-bold text-[#00236f]">
+                Nội quy chung của sàn Nhà Xe Chí Tường
+              </h4>
+              <ul className="list-disc space-y-1.5 pl-4 text-xs text-slate-700">
+                <li>
+                  <strong>Giấy tờ bắt buộc khi nhận xe:</strong> CCCD gắn chip bản gốc + GPLX hạng B1 trở lên (nếu tự lái).
+                </li>
+                <li>
+                  <strong>Đặt cọc giữ chỗ:</strong> <strong>30%</strong> tổng giá trị hợp đồng khi xác nhận đặt xe.
+                </li>
+                <li>
+                  <strong>Thế chấp tài sản:</strong> Tiền mặt 15 triệu hoặc Xe máy kèm cà vẹt gốc (trừ xe có nhãn <em>Miễn thế chấp</em>).
+                </li>
+                <li>
+                  <strong>Phí nhiên liệu thiếu (quy chuẩn sàn):</strong>{" "}
+                  <strong>150.000 ₫ / 10% bình</strong> so với mức lúc bàn giao.
+                </li>
+                <li>
+                  <strong>Quy định sử dụng:</strong> Không sử dụng xe vào mục đích phi pháp, không hút thuốc/chở hàng cấm, trả xe đúng giờ & nguyên trạng.
+                </li>
+              </ul>
             </div>
 
             {/* Đánh giá khách hàng */}

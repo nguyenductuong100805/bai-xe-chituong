@@ -22,6 +22,23 @@ const PHOTO_SLOTS = [
   "5. Khoang nội thất",
 ];
 
+const FEATURE_OPTIONS = [
+  "Bluetooth",
+  "Camera lùi",
+  "Camera 360",
+  "Camera hành trình",
+  "Cảm biến va chạm",
+  "Bản đồ GPS",
+  "Thu phí không dừng ETC",
+  "Cửa sổ trời",
+  "Màn hình Android",
+  "Túi khí an toàn",
+  "Ghế trẻ em",
+  "Cảnh báo tốc độ",
+  "Lốp dự phòng",
+  "Wifi & Nước suối",
+];
+
 const VN_PLATE_REGEX = /^[0-9]{2}[A-Z]{1,2}-[0-9]{3,5}(\.[0-9]{2})?$/;
 
 export function filterAndValidatePlate(raw) {
@@ -69,7 +86,23 @@ export default function DriverPortalView({
     daily_rate: 1000000,
     monthly_rate: 22000000,
     driver_daily_fee: 500000,
+    fuel_consumption: "7.0L/100km",
+    no_collateral: false,
+    delivery_available: true,
+    delivery_free_km: 5,
+    delivery_fee_per_km: 15000,
+    daily_km_limit: 250,
+    extra_km_fee: 5000,
+    late_hour_fee: 100000,
+    notes: "",
   });
+  const [selectedFeatures, setSelectedFeatures] = useState([
+    "Bluetooth",
+    "Camera lùi",
+    "Cảm biến va chạm",
+    "Bản đồ GPS",
+    "Thu phí không dừng ETC",
+  ]);
   const [plateError, setPlateError] = useState("");
   const [mediaError, setMediaError] = useState("");
   const [vehicleMsg, setVehicleMsg] = useState("");
@@ -176,6 +209,12 @@ export default function DriverPortalView({
         daily_rate: Number(vehicleForm.daily_rate),
         monthly_rate: Number(vehicleForm.monthly_rate),
         driver_daily_fee: Number(vehicleForm.driver_daily_fee),
+        delivery_free_km: Number(vehicleForm.delivery_free_km),
+        delivery_fee_per_km: Number(vehicleForm.delivery_fee_per_km),
+        daily_km_limit: Number(vehicleForm.daily_km_limit),
+        extra_km_fee: Number(vehicleForm.extra_km_fee),
+        late_hour_fee: Number(vehicleForm.late_hour_fee),
+        features: selectedFeatures.join(","),
         driver_id: driver.id || null,
         driver_name: profileForm.full_name,
         driver_phone: profileForm.phone,
@@ -465,6 +504,172 @@ export default function DriverPortalView({
                     value={vehicleForm.monthly_rate}
                     onChange={(e) => setVehicleForm({ ...vehicleForm, monthly_rate: e.target.value })}
                   />
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-600">Mức tiêu hao nhiên liệu</label>
+                  <input
+                    placeholder="VD: 7.0L/100km hoặc 450km/lần sạc"
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                    value={vehicleForm.fuel_consumption}
+                    onChange={(e) =>
+                      setVehicleForm({ ...vehicleForm, fuel_consumption: e.target.value })
+                    }
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-600">
+                    Giới hạn quãng đường (km/ngày)
+                  </label>
+                  <input
+                    type="number"
+                    min="50"
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                    value={vehicleForm.daily_km_limit}
+                    onChange={(e) =>
+                      setVehicleForm({ ...vehicleForm, daily_km_limit: e.target.value })
+                    }
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-600">
+                    Phí vượt giới hạn (VNĐ/km)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1000"
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                    value={vehicleForm.extra_km_fee}
+                    onChange={(e) => setVehicleForm({ ...vehicleForm, extra_km_fee: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-600">
+                    Phí quá giờ chủ xe quy định (VNĐ/giờ)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="10000"
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                    value={vehicleForm.late_hour_fee}
+                    onChange={(e) => setVehicleForm({ ...vehicleForm, late_hour_fee: e.target.value })}
+                  />
+                </div>
+
+                {/* Chính sách giao xe & thế chấp của Chủ xe */}
+                <div className="sm:col-span-2 grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-slate-50/60 p-4 sm:grid-cols-2">
+                  <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800">
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4 accent-[#00236f]"
+                      checked={vehicleForm.no_collateral}
+                      onChange={(e) =>
+                        setVehicleForm({ ...vehicleForm, no_collateral: e.target.checked })
+                      }
+                    />
+                    Hỗ trợ Miễn thế chấp (chỉ cần CCCD gắn chip)
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800">
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4 accent-[#00236f]"
+                      checked={vehicleForm.delivery_available}
+                      onChange={(e) =>
+                        setVehicleForm({ ...vehicleForm, delivery_available: e.target.checked })
+                      }
+                    />
+                    Hỗ trợ Giao xe tận nơi cho khách
+                  </label>
+                  {vehicleForm.delivery_available && (
+                    <>
+                      <div>
+                        <label className="mb-1 block text-[11px] font-medium text-slate-500">
+                          Miễn phí giao trong bán kính (km)
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm"
+                          value={vehicleForm.delivery_free_km}
+                          onChange={(e) =>
+                            setVehicleForm({ ...vehicleForm, delivery_free_km: e.target.value })
+                          }
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] font-medium text-slate-500">
+                          Phí giao thêm ngoài bán kính (VNĐ/km)
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          step="1000"
+                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm"
+                          value={vehicleForm.delivery_fee_per_km}
+                          onChange={(e) =>
+                            setVehicleForm({ ...vehicleForm, delivery_fee_per_km: e.target.value })
+                          }
+                        />
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                {/* Các tiện nghi trên xe */}
+                <div className="sm:col-span-2 rounded-2xl border border-slate-200 p-4">
+                  <label className="mb-2.5 block text-xs font-bold text-[#131b2e]">
+                    Các tiện nghi trên xe (Chọn các trang bị có trên xe của bạn)
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    {FEATURE_OPTIONS.map((feat) => {
+                      const active = selectedFeatures.includes(feat);
+                      return (
+                        <button
+                          key={feat}
+                          type="button"
+                          onClick={() =>
+                            setSelectedFeatures((prev) =>
+                              active ? prev.filter((f) => f !== feat) : [...prev, feat]
+                            )
+                          }
+                          className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                            active
+                              ? "border-emerald-500 bg-emerald-50 text-emerald-700"
+                              : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                          }`}
+                        >
+                          {active ? "✓ " : "+ "}
+                          {feat}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="mb-1 block text-xs font-semibold text-slate-600">
+                    Mô tả & Lưu ý thêm của chủ xe
+                  </label>
+                  <input
+                    placeholder="VD: Xe gia đình giữ kỹ, không hút thuốc trong xe..."
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                    value={vehicleForm.notes}
+                    onChange={(e) => setVehicleForm({ ...vehicleForm, notes: e.target.value })}
+                  />
+                </div>
+
+                {/* Nội quy chung của sàn Nhà Xe Chí Tường */}
+                <div className="sm:col-span-2 rounded-2xl border border-blue-200 bg-[#f2f3ff] p-4 text-xs text-slate-700">
+                  <div className="font-bold text-[#00236f]">
+                    Nội quy chung của sàn Nhà Xe Chí Tường (áp dụng tự động):
+                  </div>
+                  <ul className="mt-1.5 list-disc space-y-1 pl-4">
+                    <li>Khách thuê đặt cọc giữ chỗ <strong>30%</strong> tổng giá trị đơn và xuất trình CCCD + GPLX hợp lệ.</li>
+                    <li>Bảo hiểm chuyến đi theo biểu phí sàn (95.000đ/ngày); bù nhiên liệu thiếu 150.000đ / 10% bình.</li>
+                    <li>Trạng thái xe được kiểm soát chặt chẽ qua State Machine (Rảnh → Đang thuê → Bảo trì).</li>
+                  </ul>
                 </div>
 
                 {/* Khu vực bắt buộc: 5 tấm ảnh xe & 1 video quay xung quanh xe */}

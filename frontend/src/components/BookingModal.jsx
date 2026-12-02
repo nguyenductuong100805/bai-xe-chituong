@@ -401,6 +401,16 @@ export default function BookingModal({
             </div>
           </div>
 
+          {/* Tóm tắt Nội quy sàn cho Khách hàng */}
+          {isCustomerMode && (
+            <div className="rounded-xl border border-blue-200 bg-[#f2f3ff]/80 p-3.5 text-xs text-slate-700">
+              <div className="font-bold text-[#00236f]">Nội quy sàn Nhà Xe Chí Tường:</div>
+              <p className="mt-1 leading-relaxed">
+                • Mang theo <strong>CCCD gốc + GPLX B1/B2</strong> khi nhận xe. • Đặt cọc giữ chỗ <strong>30%</strong> tự động. • Định mức <strong>{vehicle.daily_km_limit} km/ngày</strong> (vượt {formatVND(vehicle.extra_km_fee)}/km), quá giờ {formatVND(vehicle.late_hour_fee)}/giờ, bù xăng thiếu 150.000 ₫/10%.
+              </p>
+            </div>
+          )}
+
           <div className="flex justify-end gap-2.5 pt-2">
             <button
               type="button"
