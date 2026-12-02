@@ -15,7 +15,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from app.core.database import Base, SessionLocal, engine, transaction_scope
 from app.dal.license_dal import LicenseRuleDAL
 from app.dal.policy_dal import PolicyDAL, PromoDAL
-from app.routers import auth, chat, contracts, incidents, notifications, reports, vehicles
+from app.routers import auth, chat, contracts, direct_messages, incidents, notifications, reports, vehicles
 from app.routers.auth import ensure_admin_account
 from app.services.rental_service import RentalService
 
@@ -232,6 +232,7 @@ app.include_router(contracts.router)
 app.include_router(notifications.router)
 app.include_router(incidents.router)
 app.include_router(reports.router)
+app.include_router(direct_messages.router)
 
 
 @app.get("/api/health")

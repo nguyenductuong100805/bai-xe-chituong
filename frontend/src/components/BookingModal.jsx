@@ -63,6 +63,7 @@ export default function BookingModal({
     expected_end_date: todayStr,
     start_time: "08:00",
     end_time: "20:00",
+    pickup_mode: "LOT",
     include_insurance: true,
     delivery_address: "",
     delivery_distance_km: 0,
@@ -72,7 +73,7 @@ export default function BookingModal({
     deposit_proof_image_url: "",
     handover_odometer: vehicle.current_odometer,
     handover_fuel_percent: 100,
-    handover_notes: "Xe sạch sẽ, đầy đủ giấy tờ",
+    handover_notes: isCustomerMode ? "" : "Xe sạch sẽ, đầy đủ giấy tờ",
   });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
@@ -197,9 +198,16 @@ export default function BookingModal({
 
     setSubmitting(true);
     try {
+      const isDeliverySelfDrive =
+        form.rental_type === "SELF_DRIVE" &&
+        vehicle.delivery_available &&
+        form.pickup_mode === "DELIVERY";
+
       await api.createContract({
         vehicle_id: vehicle.id,
         ...form,
+        delivery_address: isDeliverySelfDrive ? form.delivery_address.trim() : null,
+        delivery_distance_km: isDeliverySelfDrive ? Number(form.delivery_distance_km) || 0 : 0,
         chauffeur_package:
           form.rental_type === "WITH_DRIVER" ? form.chauffeur_package : "NONE",
         estimated_trip_km:
@@ -209,15 +217,16 @@ export default function BookingModal({
         collateral_type:
           form.rental_type === "WITH_DRIVER" ? "NONE" : form.collateral_type,
         promo_code: form.promo_code.trim() || null,
-        delivery_distance_km: Number(form.delivery_distance_km) || 0,
         deposit_amount: quote?.deposit_amount || 0,
+        require_owner_approval_first: isCustomerMode,
         auto_handover: !isCustomerMode,
         handover_odometer: isCustomerMode
           ? vehicle.current_odometer
           : Number(form.handover_odometer),
         handover_fuel_percent: isCustomerMode ? 100 : Number(form.handover_fuel_percent),
         handover_notes: isCustomerMode
-          ? "Khách hàng đặt xe trực tuyến"
+          ? form.handover_notes.trim() ||
+            `Hẹn lấy xe / đón khách lúc ${form.start_time} ngày ${formatDate(form.start_date)}`
           : form.handover_notes,
       });
       onSuccess();
@@ -242,22 +251,8 @@ export default function BookingModal({
                   {isCustomerMode ? "Đặt Xe & Báo Giá Tự Động" : "Lập Hợp Đồng & Giao Xe Tại Bãi"}
                 </h3>
                 {isCustomerMode && (
-                  <span
-                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                      isInstantBook
-                        ? "bg-emerald-100 text-emerald-800"
-                        : "bg-purple-100 text-purple-800"
-                    }`}
-                  >
-                    {isInstantBook ? (
-                      <>
-                        <Zap className="h-3 w-3" /> Đặt xe nhanh
-                      </>
-                    ) : (
-                      <>
-                        <Clock className="h-3 w-3" /> Chờ chủ xe duyệt
-                      </>
-                    )}
+                  <span className="inline-flex items-center gap-1 rounded-full bg-purple-100 px-2.5 py-0.5 text-[11px] font-bold text-purple-800">
+                    <Clock className="h-3 w-3" /> Chủ xe chốt lịch trước • Chuyển cọc sau
                   </span>
                 )}
               </div>
@@ -410,19 +405,23 @@ export default function BookingModal({
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-500">Ngày & giờ bắt đầu</label>
+                <label className="mb-1 block text-xs font-bold text-[#00236f]">
+                  {form.rental_type === "WITH_DRIVER"
+                    ? "Lấy xe / Tài xế đến đón khi nào? *"
+                    : "Lấy xe khi nào (Ngày & giờ nhận xe)? *"}
+                </label>
                 <div className="flex gap-2">
                   <input
                     type="date"
                     required
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                    className="w-full rounded-xl border border-indigo-300 bg-[#f2f3ff]/40 px-3 py-2 text-sm font-semibold text-slate-900"
                     value={form.start_date}
                     onChange={(e) => setForm({ ...form, start_date: e.target.value })}
                   />
                   <input
                     type="time"
                     required
-                    className="w-28 rounded-xl border border-slate-200 px-2.5 py-2 text-sm"
+                    className="w-28 rounded-xl border border-indigo-300 bg-[#f2f3ff]/40 px-2.5 py-2 text-sm font-bold text-[#00236f]"
                     value={form.start_time}
                     onChange={(e) => setForm({ ...form, start_time: e.target.value })}
                   />
@@ -430,7 +429,9 @@ export default function BookingModal({
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-500">Ngày & giờ kết thúc dự kiến</label>
+                <label className="mb-1 block text-xs font-semibold text-slate-600">
+                  Trả xe khi nào (Ngày & giờ dự kiến)? *
+                </label>
                 <div className="flex gap-2">
                   <input
                     type="date"
@@ -449,6 +450,63 @@ export default function BookingModal({
                 </div>
               </div>
             </div>
+
+            {/* Lựa chọn cách nhận xe rõ ràng cho Tự lái + Ghi chú hẹn giờ lấy xe */}
+            {isCustomerMode && (
+              <div className="mt-3 space-y-2.5 rounded-2xl border border-indigo-200 bg-[#f2f3ff]/50 p-3.5 text-xs">
+                {form.rental_type === "SELF_DRIVE" && (
+                  <div>
+                    <div className="mb-1.5 font-bold text-[#00236f]">
+                      Cách thức nhận & bàn giao xe lúc {form.start_time} ngày {formatDate(form.start_date)}:
+                    </div>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setForm({
+                            ...form,
+                            pickup_mode: "LOT",
+                            delivery_address: "",
+                            delivery_distance_km: 0,
+                          })
+                        }
+                        className={`rounded-xl border px-3 py-2 text-left font-semibold transition ${
+                          form.pickup_mode !== "DELIVERY"
+                            ? "border-[#00236f] bg-white text-[#00236f] shadow-2xs"
+                            : "border-slate-200 bg-white/60 text-slate-600"
+                        }`}
+                      >
+                        ✓ Tôi đến nhận xe trực tiếp tại bãi xe
+                      </button>
+                      {vehicle.delivery_available && (
+                        <button
+                          type="button"
+                          onClick={() => setForm({ ...form, pickup_mode: "DELIVERY" })}
+                          className={`rounded-xl border px-3 py-2 text-left font-semibold transition ${
+                            form.pickup_mode === "DELIVERY"
+                              ? "border-[#00236f] bg-white text-[#00236f] shadow-2xs"
+                              : "border-slate-200 bg-white/60 text-slate-600"
+                          }`}
+                        >
+                          ✓ Chủ xe mang xe giao tận nơi cho tôi
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+                <div>
+                  <label className="mb-1 block font-semibold text-slate-700">
+                    Lời nhắn hẹn giờ lấy xe / đón khách gửi Chủ xe (để 2 bên chốt lịch chuẩn bị xe):
+                  </label>
+                  <input
+                    placeholder="VD: Đúng 8h00 sáng mình qua lấy xe / Tài xế đón mình ở cổng trước nhé..."
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
+                    value={form.handover_notes}
+                    onChange={(e) => setForm({ ...form, handover_notes: e.target.value })}
+                  />
+                </div>
+              </div>
+            )}
 
             {/* Lộ trình Điểm đón - Điểm đến & Lưu trú qua đêm cho dịch vụ Có tài xế */}
             {form.rental_type === "WITH_DRIVER" && (
@@ -534,7 +592,9 @@ export default function BookingModal({
               Bảo hiểm chuyến đi ({formatVND(vehicle.insurance_daily_fee || 95000)}/ngày)
             </label>
 
-            {vehicle.delivery_available && form.rental_type === "SELF_DRIVE" && (
+            {vehicle.delivery_available &&
+              form.rental_type === "SELF_DRIVE" &&
+              (!isCustomerMode || form.pickup_mode === "DELIVERY") && (
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                 <div className="sm:col-span-2">
                   <label className="mb-1 flex items-center gap-1 text-xs font-medium text-slate-500">
@@ -715,71 +775,23 @@ export default function BookingModal({
             )}
           </div>
 
-          {/* Hướng dẫn thanh toán cọc hoặc chờ duyệt */}
-          {isCustomerMode && !isInstantBook && (
-            <div className="rounded-2xl border border-purple-200 bg-purple-50/60 p-4 text-xs text-purple-900">
-              <div className="font-bold">Xe áp dụng chế độ Chủ xe duyệt yêu cầu:</div>
-              <p className="mt-1 leading-relaxed">
-                Bạn <strong>chưa cần chuyển tiền cọc ngay</strong>. Sau khi gửi yêu cầu, chủ xe sẽ phản hồi; khi chủ xe đồng ý, hệ thống sẽ mở bước <strong>Chuyển tiền cọc</strong> để giữ lịch chính thức.
-              </p>
-            </div>
-          )}
-
-          {isCustomerMode && isInstantBook && (
-            <div className="space-y-3 rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4 text-xs">
-              <div className="flex items-center gap-2 font-bold text-emerald-900">
-                <QrCode className="h-4 w-4 text-emerald-700" />
-                Thanh toán cọc giữ lịch ({formatVND(quote?.deposit_amount || 0)}) — Có thể nộp ngay hoặc trong thời hạn giữ chỗ
+          {/* Quy trình 3 bước: Chủ xe chốt lịch duyệt trước -> Khách mới chuyển cọc sau */}
+          {isCustomerMode && (
+            <div className="rounded-2xl border border-purple-200 bg-purple-50/70 p-4 text-xs text-purple-950">
+              <div className="font-extrabold">
+                Quy trình đặt xe an toàn — Chủ xe duyệt lịch trước, chuyển cọc sau:
               </div>
-
-              {driverPayment && (driverPayment.bank_account_number || driverPayment.payment_qr_url) ? (
-                <div className="flex flex-wrap items-center gap-4 rounded-xl bg-white p-3">
-                  {driverPayment.payment_qr_url && (
-                    <img
-                      src={driverPayment.payment_qr_url}
-                      alt="Mã QR nhận cọc"
-                      className="h-28 w-28 rounded-lg border object-contain"
-                    />
-                  )}
-                  <div className="space-y-1 text-slate-700">
-                    <div>Ngân hàng: <strong>{driverPayment.bank_name || "Chưa cập nhật"}</strong></div>
-                    <div>
-                      Số tài khoản:{" "}
-                      <strong className="font-mono text-sm text-[#00236f]">
-                        {driverPayment.bank_account_number || "—"}
-                      </strong>
-                    </div>
-                    <div>
-                      Chủ tài khoản: <strong>{driverPayment.bank_account_name || driverPayment.full_name}</strong>
-                    </div>
-                    <div className="text-[11px] text-slate-500">Nội dung chuyển khoản: DAT COC {vehicle.license_plate}</div>
-                  </div>
-                </div>
-              ) : (
-                <p className="text-slate-600">
-                  Bạn có thể tải ảnh biên lai chuyển khoản cọc ngay bên dưới hoặc đặt giữ chỗ trước rồi nộp biên lai trong mục <strong>Hợp đồng của tôi</strong>.
-                </p>
-              )}
-
-              <div>
-                <label className="mb-1 flex items-center gap-1.5 font-semibold text-slate-700">
-                  <Upload className="h-3.5 w-3.5" /> Ảnh biên lai chuyển khoản cọc (Tùy chọn tải ngay hoặc tải sau)
-                  {uploadingProof && <span className="text-blue-600">(Đang tải...)</span>}
-                </label>
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={(e) => handleUploadDepositProof(e.target.files?.[0])}
-                  className="w-full rounded-xl border border-dashed border-emerald-300 bg-white p-2 text-xs"
-                />
-                {form.deposit_proof_image_url && (
-                  <img
-                    src={form.deposit_proof_image_url}
-                    alt="Biên lai cọc"
-                    className="mt-2 h-28 rounded-xl border object-cover"
-                  />
-                )}
-              </div>
+              <ol className="mt-1.5 list-decimal space-y-1 pl-4 text-purple-900">
+                <li>
+                  <strong>Bước 1 (Hiện tại):</strong> Bạn gửi yêu cầu đặt xe kèm giờ lấy xe / điểm đón <em>(chưa cần chuyển khoản tiền cọc ngay)</em>.
+                </li>
+                <li>
+                  <strong>Bước 2:</strong> Chủ xe kiểm tra lịch xe, xác nhận thời gian giao xe / tài xế đón và bấm <strong>Chốt lịch duyệt đơn</strong>.
+                </li>
+                <li>
+                  <strong>Bước 3:</strong> Sau khi chủ xe duyệt, bạn vào mục <strong>Hợp đồng của tôi</strong> chuyển cọc 30% ({formatVND(quote?.deposit_amount || 0)}) kèm ảnh biên lai để chủ xe duyệt giữ xe chính thức!
+                </li>
+              </ol>
             </div>
           )}
 
@@ -788,7 +800,7 @@ export default function BookingModal({
             <div className="rounded-xl border border-blue-200 bg-[#f2f3ff]/80 p-3.5 text-xs text-slate-700">
               <div className="font-bold text-[#00236f]">Chính sách hoàn cọc & Bảo mật thông tin:</div>
               <p className="mt-1 leading-relaxed">
-                • Hủy trong <strong>1 giờ đầu</strong> sau khi đặt: hoàn <strong>100%</strong> tiền cọc. • Hủy trước giờ nhận xe từ <strong>2 ngày trở lên</strong>: hoàn <strong>70%</strong> tiền cọc. • Hủy sát giờ: mất cọc hoặc gửi đề xuất thương lượng với chủ xe. • Số điện thoại hai bên và địa chỉ bãi xe chi tiết sẽ hiển thị ngay khi đơn được <strong>xác nhận tiền cọc</strong>.
+                • Hủy trước giờ nhận xe từ <strong>2 ngày trở lên</strong>: hoàn <strong>70%</strong> tiền cọc. • Hủy sát giờ: mất cọc hoặc gửi đề xuất thương lượng với chủ xe. • Số điện thoại hai bên và địa chỉ bãi xe chi tiết sẽ mở ngay khi chủ xe <strong>xác nhận tiền cọc</strong>.
               </p>
             </div>
           )}
@@ -809,17 +821,13 @@ export default function BookingModal({
                 !!overlappingBusySlot ||
                 !!unfinishedChauffeurContract
               }
-              className="rounded-xl bg-emerald-600 px-5 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+              className="rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
             >
               {submitting
-                ? "Đang xử lý..."
+                ? "Đang gửi yêu cầu..."
                 : !isCustomerMode
                 ? "Xác nhận lập hợp đồng & Giao xe"
-                : !isInstantBook
-                ? "Gửi yêu cầu thuê xe"
-                : form.deposit_proof_image_url
-                ? "Đặt xe & Gửi biên lai cọc"
-                : "Đặt giữ chỗ ngay"}
+                : "Gửi yêu cầu đặt xe & Hẹn giờ lấy xe"}
             </button>
           </div>
         </form>

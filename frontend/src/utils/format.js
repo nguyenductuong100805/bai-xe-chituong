@@ -91,6 +91,68 @@ export const STATUS_META = {
   },
 };
 
+/**
+ * Gộp trạng thái vận hành và trạng thái hiển thị của xe thành 1 nhãn duy nhất, gọn gàng, không mâu thuẫn.
+ */
+export const getUnifiedVehicleBadge = (v) => {
+  const listing = v?.listing_status || "APPROVED";
+  if (listing === "PENDING_REVIEW") {
+    return {
+      label: "Chờ duyệt đăng xe",
+      badge: "bg-amber-100 text-amber-800 border-amber-300",
+      dot: "bg-amber-500",
+    };
+  }
+  if (listing === "REJECTED") {
+    return {
+      label: "Cần chỉnh sửa lại",
+      badge: "bg-rose-100 text-rose-800 border-rose-200",
+      dot: "bg-rose-500",
+    };
+  }
+  if (v?.status === "RENTED") {
+    return {
+      label: "Đang cho thuê",
+      badge: "bg-blue-100 text-blue-800 border-blue-200",
+      dot: "bg-blue-500",
+    };
+  }
+  if (v?.status === "MAINTENANCE") {
+    return {
+      label: "Đang bảo dưỡng",
+      badge: "bg-amber-100 text-amber-800 border-amber-200",
+      dot: "bg-amber-500",
+    };
+  }
+  if (listing === "PAUSED") {
+    return {
+      label: "Đang ẩn khỏi sàn",
+      badge: "bg-slate-200 text-slate-700 border-slate-300",
+      dot: "bg-slate-500",
+    };
+  }
+  return {
+    label: "Sẵn sàng đón khách",
+    badge: "bg-emerald-100 text-emerald-800 border-emerald-200",
+    dot: "bg-emerald-500",
+  };
+};
+
+export const formatPickupScheduleSummary = (c) => {
+  if (!c) return "";
+  const timePart = c.start_datetime
+    ? formatDateTime(c.start_datetime)
+    : formatDate(c.start_date);
+  if (c.rental_type === "WITH_DRIVER") {
+    const loc = c.pickup_location ? ` tại ${c.pickup_location}` : "";
+    return `Tài xế đón lúc ${timePart}${loc}`;
+  }
+  if (c.delivery_address && c.delivery_address.trim()) {
+    return `Giao xe tận nơi lúc ${timePart} tại ${c.delivery_address}`;
+  }
+  return `Khách lấy xe tại bãi lúc ${timePart}`;
+};
+
 export const LISTING_STATUS_META = {
   DRAFT: {
     label: "Bản nháp",
@@ -145,23 +207,23 @@ export const LICENSE_CLASS_OPTIONS_2024 = [
 
 export const CONTRACT_STATUS_META = {
   REQUESTED: {
-    label: "Chờ chủ xe duyệt",
+    label: "Chờ chủ xe chốt lịch",
     cls: "bg-purple-100 text-purple-800 border-purple-200",
   },
   AWAITING_DEPOSIT: {
-    label: "Chờ chuyển tiền cọc",
+    label: "Đã chốt lịch • Chờ chuyển cọc",
     cls: "bg-amber-100 text-amber-800 border-amber-200",
   },
   DEPOSIT_SUBMITTED: {
-    label: "Chờ xác nhận cọc",
+    label: "Đã gửi cọc • Chờ chủ xe duyệt",
     cls: "bg-sky-100 text-sky-800 border-sky-200",
   },
   CONFIRMED: {
-    label: "Đã giữ lịch • Chờ nhận xe",
+    label: "Đã duyệt thuê • Chờ giao xe",
     cls: "bg-blue-100 text-blue-800 border-blue-200",
   },
   PENDING_HANDOVER: {
-    label: "Đã giữ lịch • Chờ nhận xe",
+    label: "Đã duyệt thuê • Chờ giao xe",
     cls: "bg-blue-100 text-blue-800 border-blue-200",
   },
   NEGOTIATING_CANCEL: {

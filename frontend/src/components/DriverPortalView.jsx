@@ -14,30 +14,32 @@ import {
   PlusCircle,
   QrCode,
   Save,
+  ShieldCheck,
   Star,
   Trash2,
   TrendingUp,
   Upload,
   User,
   Video,
-  Zap,
 } from "lucide-react";
 import { api } from "../api/client";
 import {
   CHAUFFEUR_PACKAGE_LABEL,
   CONTRACT_STATUS_META,
   LICENSE_CLASS_OPTIONS_2024,
-  LISTING_STATUS_META,
   RENTAL_TYPE_LABEL,
-  STATUS_META,
   formatDate,
   formatDateTime,
   formatMoneyInput,
+  formatPickupScheduleSummary,
   formatVND,
   formatVehicleName,
+  getUnifiedVehicleBadge,
   parseMoneyInput,
 } from "../utils/format";
 import ContractChatModal from "./ContractChatModal";
+import ContractDetailModal from "./ContractDetailModal";
+import DirectAdminChatView from "./DirectAdminChatView";
 import HandoverConfirmModal from "./HandoverConfirmModal";
 import IncidentReportModal from "./IncidentReportModal";
 import LiveRentalTimer from "./LiveRentalTimer";
@@ -98,7 +100,9 @@ export default function DriverPortalView({
   const [calendarVehicle, setCalendarVehicle] = useState(null);
   const [reviewContract, setReviewContract] = useState(null);
   const [incidentContract, setIncidentContract] = useState(null);
+  const [detailContract, setDetailContract] = useState(null);
   const [customerKycPreview, setCustomerKycPreview] = useState(null);
+  const [adminUnreadCount, setAdminUnreadCount] = useState(0);
 
   const [profileForm, setProfileForm] = useState({
     full_name: driver.full_name || auth.full_name || "",
@@ -126,6 +130,13 @@ export default function DriverPortalView({
       );
     }
   }, [driver.avatar_url, auth?.avatar_url]);
+
+  useEffect(() => {
+    api
+      .getDirectUnreadCount()
+      .then((r) => setAdminUnreadCount(r?.unread_count || 0))
+      .catch(() => {});
+  }, [tab, contracts.length]);
 
   const [vehicleForm, setVehicleForm] = useState({
     brand: "",
@@ -510,6 +521,23 @@ export default function DriverPortalView({
             )}
           </button>
           <button
+            onClick={() => setTab("ADMIN_MESSAGES")}
+            className={`flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-left text-[13px] font-semibold ${
+              tab === "ADMIN_MESSAGES"
+                ? "bg-[#00236f] text-white"
+                : "text-[#444651] hover:bg-[#f2f3ff]"
+            }`}
+          >
+            <span className="flex items-center gap-3">
+              <ShieldCheck className="h-4 w-4" /> Tin nhắn từ Admin
+            </span>
+            {adminUnreadCount > 0 && (
+              <span className="rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                {adminUnreadCount} mới
+              </span>
+            )}
+          </button>
+          <button
             onClick={() => setTab("MY_VEHICLES")}
             className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-[13px] font-semibold ${
               tab === "MY_VEHICLES"
@@ -595,7 +623,15 @@ export default function DriverPortalView({
                 tab === "MESSAGES" ? "bg-[#00236f] text-white" : "bg-slate-100"
               }`}
             >
-              Tin nhắn {unreadCount > 0 ? `(${unreadCount})` : ""}
+              Khách {unreadCount > 0 ? `(${unreadCount})` : ""}
+            </button>
+            <button
+              onClick={() => setTab("ADMIN_MESSAGES")}
+              className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
+                tab === "ADMIN_MESSAGES" ? "bg-[#00236f] text-white" : "bg-slate-100"
+              }`}
+            >
+              Admin {adminUnreadCount > 0 ? `(${adminUnreadCount})` : ""}
             </button>
             <button
               onClick={() => setTab("MY_VEHICLES")}
@@ -972,19 +1008,11 @@ export default function DriverPortalView({
                   </div>
                 )}
 
-                {/* Chính sách Đặt xe nhanh, giao xe & thế chấp của Chủ xe */}
+                {/* Chính sách giao xe & thế chấp của Chủ xe */}
                 <div className="sm:col-span-2 grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-slate-50/60 p-4 sm:grid-cols-2">
-                  <label className="sm:col-span-2 flex cursor-pointer items-center gap-2 text-xs font-bold text-[#00236f]">
-                    <input
-                      type="checkbox"
-                      className="h-4 w-4 accent-[#00236f]"
-                      checked={vehicleForm.instant_book}
-                      onChange={(e) =>
-                        setVehicleForm({ ...vehicleForm, instant_book: e.target.checked })
-                      }
-                    />
-                    Bật chế độ Đặt xe nhanh (Khách giữ lịch & chuyển cọc ngay mà không cần chờ duyệt thủ công)
-                  </label>
+                  <div className="sm:col-span-2 text-xs font-bold text-[#00236f]">
+                    Quy trình nhận khách: Mọi đơn đặt xe sẽ gửi cho bạn xem giờ lấy xe & bấm chốt lịch duyệt trước, sau đó khách mới bắt đầu chuyển khoản tiền cọc 30%.
+                  </div>
                   <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800">
                     <input
                       type="checkbox"
@@ -1261,6 +1289,14 @@ export default function DriverPortalView({
                               <strong>{formatVND(c.total_amount)}</strong> &bull; Cọc:{" "}
                               <strong>{formatVND(c.deposit_amount)}</strong>
                             </p>
+                            <p className="mt-1 text-xs font-bold text-[#00236f]">
+                              ⏰ {formatPickupScheduleSummary(c)}
+                            </p>
+                            {c.handover_notes && (
+                              <p className="mt-0.5 text-xs text-slate-600">
+                                Lời nhắn của khách: <em>"{c.handover_notes}"</em>
+                              </p>
+                            )}
                             {c.rental_type === "WITH_DRIVER" && (
                               <p className="mt-1 text-xs font-medium text-[#004e5c]">
                                 Gói: <strong>{CHAUFFEUR_PACKAGE_LABEL[c.chauffeur_package] || "Có tài xế"}</strong>
@@ -1286,24 +1322,48 @@ export default function DriverPortalView({
                         </div>
 
                         {c.deposit_proof_image_url && (
-                          <div className="mt-3 flex items-center gap-3 rounded-xl bg-slate-50 p-3 text-xs">
-                            <img
-                              src={c.deposit_proof_image_url}
-                              alt="Bill cọc"
-                              className="h-16 w-16 rounded-lg border object-cover"
-                            />
-                            <div>
-                              <div className="font-semibold text-slate-800">
-                                Ảnh xác minh chuyển khoản cọc từ khách
-                              </div>
-                              <div className="text-slate-500">
-                                Trạng thái: {c.deposit_confirmed ? "Đã xác nhận nhận tiền ✓" : "Chờ chủ xe đối soát"}
+                          <div
+                            onClick={() => setDetailContract(c)}
+                            className="mt-3 flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/50 p-3 text-xs hover:bg-emerald-50"
+                          >
+                            <div className="flex items-center gap-3">
+                              <img
+                                src={c.deposit_proof_image_url}
+                                alt="Bill cọc"
+                                className="h-16 w-16 rounded-lg border bg-white object-cover"
+                              />
+                              <div>
+                                <div className="font-bold text-emerald-950">
+                                  Khách đã gửi ảnh biên lai chuyển khoản cọc ({formatVND(c.deposit_amount)})
+                                </div>
+                                <div className="text-slate-600">
+                                  Trạng thái:{" "}
+                                  <strong>
+                                    {c.deposit_confirmed
+                                      ? "Đã xác nhận nhận tiền ✓"
+                                      : "Chờ bạn kiểm tra chi tiết & duyệt cho thuê"}
+                                  </strong>
+                                </div>
                               </div>
                             </div>
+                            <span className="whitespace-nowrap rounded-lg bg-white px-3 py-1.5 font-bold text-[#00236f] shadow-2xs">
+                              Xem chi tiết →
+                            </span>
                           </div>
                         )}
 
                         <div className="mt-3 flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setDetailContract(c)}
+                            className="flex items-center gap-1.5 rounded-xl border border-[#00236f] bg-[#f2f3ff] px-3.5 py-2 text-xs font-bold text-[#00236f] hover:bg-[#e2e7ff]"
+                          >
+                            <Eye className="h-3.5 w-3.5" />
+                            {["REQUESTED", "DEPOSIT_SUBMITTED", "AWAITING_DEPOSIT"].includes(c.status)
+                              ? "Xem chi tiết đơn & Duyệt"
+                              : "Xem chi tiết đơn"}
+                          </button>
+
                           <button
                             onClick={() => setChatContract(c)}
                             className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold ${
@@ -1324,7 +1384,7 @@ export default function DriverPortalView({
                                 onClick={() => handleApproveRequest(c.id)}
                                 className="rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
                               >
-                                Duyệt cho thuê (Chuyển chờ cọc)
+                                Chốt lịch & Mở chuyển cọc cho khách
                               </button>
                               <button
                                 onClick={() => handleRejectRequest(c.id, false)}
@@ -1335,22 +1395,20 @@ export default function DriverPortalView({
                             </>
                           )}
 
-                          {(c.status === "DEPOSIT_SUBMITTED" || c.status === "AWAITING_DEPOSIT") && (
+                          {c.status === "DEPOSIT_SUBMITTED" && (
                             <>
                               <button
                                 onClick={() => handleConfirmDeposit(c.id)}
                                 className="rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
                               >
-                                Xác nhận đã nhận cọc (Giữ lịch chính thức)
+                                Xác nhận cọc • Duyệt cho thuê xe
                               </button>
-                              {c.status === "DEPOSIT_SUBMITTED" && (
-                                <button
-                                  onClick={() => handleRejectRequest(c.id, true)}
-                                  className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
-                                >
-                                  Từ chối bill cọc sai
-                                </button>
-                              )}
+                              <button
+                                onClick={() => handleRejectRequest(c.id, true)}
+                                className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                              >
+                                Từ chối biên lai sai
+                              </button>
                             </>
                           )}
 
@@ -1465,6 +1523,14 @@ export default function DriverPortalView({
             />
           )}
 
+          {tab === "ADMIN_MESSAGES" && (
+            <DirectAdminChatView
+              mode="USER"
+              currentUser={auth}
+              onUnreadChanged={(cnt) => setAdminUnreadCount(cnt)}
+            />
+          )}
+
           {tab === "MY_VEHICLES" && (
             <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs">
               <h2 className="text-lg font-bold text-[#131b2e]">Danh sách xe bạn đã đăng ký</h2>
@@ -1473,10 +1539,7 @@ export default function DriverPortalView({
               ) : (
                 <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
                   {myVehicles.map((v) => {
-                    const meta = STATUS_META[v.status] || STATUS_META.AVAILABLE;
-                    const listingMeta =
-                      LISTING_STATUS_META[v.listing_status || "APPROVED"] ||
-                      LISTING_STATUS_META.APPROVED;
+                    const uni = getUnifiedVehicleBadge(v);
                     return (
                       <div key={v.id} className="rounded-xl border border-slate-200 p-4 text-xs">
                         <div className="flex flex-wrap items-start justify-between gap-2">
@@ -1489,14 +1552,10 @@ export default function DriverPortalView({
                               {v.rating} ★ ({v.trips_count} chuyến)
                             </div>
                           </div>
-                          <div className="flex flex-col items-end gap-1">
-                            <span className={`whitespace-nowrap rounded-full border px-2 py-0.5 font-semibold ${meta.badge}`}>
-                              Vận hành: {meta.label}
-                            </span>
-                            <span className={`whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-bold ${listingMeta.cls}`}>
-                              {listingMeta.label}
-                            </span>
-                          </div>
+                          <span className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 font-bold ${uni.badge}`}>
+                            <span className={`h-1.5 w-1.5 rounded-full ${uni.dot}`} />
+                            {uni.label}
+                          </span>
                         </div>
 
                         {v.listing_status === "REJECTED" && v.listing_reject_reason && (
@@ -1518,19 +1577,6 @@ export default function DriverPortalView({
                             className="flex items-center gap-1 rounded-lg bg-[#00236f] px-2.5 py-1.5 font-semibold text-white hover:bg-[#1e3a8a]"
                           >
                             <Calendar className="h-3.5 w-3.5" /> Lịch bận & Giá theo ngày
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => handleToggleInstantBook(v)}
-                            className={`flex items-center gap-1 rounded-lg border px-2.5 py-1.5 font-semibold ${
-                              v.instant_book !== false
-                                ? "border-emerald-300 bg-emerald-50 text-emerald-800"
-                                : "border-slate-200 bg-slate-50 text-slate-600"
-                            }`}
-                          >
-                            <Zap className="h-3.5 w-3.5" />
-                            {v.instant_book !== false ? "Đặt nhanh: BẬT" : "Đặt nhanh: TẮT"}
                           </button>
 
                           {v.listing_status === "APPROVED" && (
@@ -1826,6 +1872,16 @@ export default function DriverPortalView({
             setIncidentContract(null);
             onRefresh();
           }}
+        />
+      )}
+
+      {detailContract && (
+        <ContractDetailModal
+          contract={detailContract}
+          viewerRole="DRIVER"
+          actorName={profileForm.full_name}
+          onClose={() => setDetailContract(null)}
+          onUpdated={onRefresh}
         />
       )}
 

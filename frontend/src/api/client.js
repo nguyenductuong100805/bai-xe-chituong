@@ -449,4 +449,13 @@ export const api = {
     }
     return request(`/notifications/read-all?${qs.toString()}`, { method: "POST" });
   },
+  getDirectUnreadCount: () => request("/direct-messages/unread-count"),
+  getAdminDirectThreads: () => request("/direct-messages/threads"),
+  getMyDirectThread: () => request("/direct-messages/my-thread"),
+  getAdminUserDirectThread: (userId) => request(`/direct-messages/thread/${userId}`),
+  sendDirectMessage: (payload) =>
+    request("/direct-messages/send", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 };

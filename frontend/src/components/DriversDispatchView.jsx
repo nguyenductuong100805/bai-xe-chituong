@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   Clock,
   ExternalLink,
+  MessageSquare,
   Navigation,
   Search,
   ShieldCheck,
@@ -44,7 +45,12 @@ function AccountAvatar({ avatarUrl, name, fallbackBg = "bg-[#00236f]" }) {
   );
 }
 
-export default function DriversDispatchView({ vehicles, contracts, onCheckoutContract }) {
+export default function DriversDispatchView({
+  vehicles,
+  contracts,
+  onCheckoutContract,
+  onOpenDirectChat,
+}) {
   const [drivers, setDrivers] = useState([]);
   const [customers, setCustomers] = useState([]);
   const [signedKycMap, setSignedKycMap] = useState({});
@@ -270,12 +276,13 @@ export default function DriversDispatchView({ vehicles, contracts, onCheckoutCon
                 <th className="whitespace-nowrap px-4 py-3">CCCD & Địa chỉ</th>
                 <th className="whitespace-nowrap px-4 py-3">Hạng bằng lái</th>
                 <th className="whitespace-nowrap px-4 py-3">Ảnh bằng lái</th>
+                <th className="whitespace-nowrap px-4 py-3 text-right">Nhắn tin riêng</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {filteredDrivers.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-4 py-6 text-center text-xs text-slate-400">
+                  <td colSpan={6} className="px-4 py-6 text-center text-xs text-slate-400">
                     Chưa có tài khoản tài xế nào khớp tìm kiếm.
                   </td>
                 </tr>
@@ -317,6 +324,19 @@ export default function DriversDispatchView({ vehicles, contracts, onCheckoutCon
                         </a>
                       ) : (
                         <span className="text-xs text-slate-400">Chưa tải ảnh</span>
+                      )}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3 text-right">
+                      {d.user_id ? (
+                        <button
+                          type="button"
+                          onClick={() => onOpenDirectChat?.(d.user_id)}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-[#00236f] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#1e3a8a]"
+                        >
+                          <MessageSquare className="h-3.5 w-3.5" /> Nhắn tin riêng
+                        </button>
+                      ) : (
+                        <span className="text-xs text-slate-400">—</span>
                       )}
                     </td>
                   </tr>
@@ -443,7 +463,16 @@ export default function DriversDispatchView({ vehicles, contracts, onCheckoutCon
                         </span>
                       </td>
                       <td className="whitespace-nowrap px-4 py-3 text-right">
-                        <div className="inline-flex gap-1.5">
+                        <div className="inline-flex items-center gap-1.5">
+                          {c.user_id && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenDirectChat?.(c.user_id)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-[#00236f] bg-[#f2f3ff] px-2.5 py-1.5 text-xs font-bold text-[#00236f] hover:bg-[#e2e7ff]"
+                            >
+                              <MessageSquare className="h-3.5 w-3.5" /> Nhắn riêng
+                            </button>
+                          )}
                           {c.license_status !== "VERIFIED" && (
                             <button
                               onClick={() => handleReviewCustomerLicense(c, true)}

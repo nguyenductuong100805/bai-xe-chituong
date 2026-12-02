@@ -243,18 +243,6 @@ export default function MiotoExplore({
           <Truck className="h-3.5 w-3.5" /> Giao xe tận nơi
         </button>
 
-        <button
-          type="button"
-          onClick={() => setFilters({ ...filters, instant_book: !filters.instant_book })}
-          className={`flex items-center gap-1 whitespace-nowrap rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
-            filters.instant_book
-              ? "border-emerald-500 bg-emerald-50 text-emerald-700"
-              : "border-slate-200 text-slate-600 hover:bg-slate-50"
-          }`}
-        >
-          <Zap className="h-3.5 w-3.5" /> Đặt xe nhanh
-        </button>
-
         <span className="ml-auto whitespace-nowrap text-xs font-semibold text-slate-500">
           Hiển thị <strong>{filtered.length}</strong> xe
         </span>

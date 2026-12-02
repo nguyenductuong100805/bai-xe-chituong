@@ -117,7 +117,25 @@ UPDATE public.user_accounts
 SET full_name = REPLACE(full_name, 'Nhà Xe Chí Tường', 'Bãi Xe Chí Tường')
 WHERE full_name LIKE '%Nhà Xe Chí Tường%';
 
--- 8. Khởi tạo bucket riêng tư 'kyc-documents' trên Supabase Storage (an toàn nếu đã tồn tại)
+-- 8. Bảng Tin nhắn riêng 1-1 giữa Ban quản trị (Admin) và Chủ xe / Khách hàng (direct_messages)
+CREATE TABLE IF NOT EXISTS public.direct_messages (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES public.user_accounts(id) ON DELETE CASCADE,
+    sender_role VARCHAR(20) NOT NULL,
+    sender_name VARCHAR(120) NOT NULL,
+    message TEXT NOT NULL,
+    image_url TEXT NULL,
+    is_read BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ix_direct_messages_user_created ON public.direct_messages (user_id, created_at);
+CREATE INDEX IF NOT EXISTS ix_direct_messages_user_unread ON public.direct_messages (user_id, is_read);
+ALTER TABLE public.direct_messages ENABLE ROW LEVEL SECURITY;
+
+-- Chuyển toàn bộ xe về quy trình chuẩn: Chủ xe xem giờ lấy xe & duyệt trước -> Khách mới chuyển cọc sau
+UPDATE public.vehicles SET instant_book = FALSE WHERE instant_book = TRUE;
+
+-- 9. Khởi tạo bucket riêng tư 'kyc-documents' trên Supabase Storage (an toàn nếu đã tồn tại)
 DO $$
 BEGIN
     IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'storage' AND table_name = 'buckets') THEN

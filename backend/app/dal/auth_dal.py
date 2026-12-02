@@ -65,17 +65,21 @@ class AuthDAL(BaseDAL[UserAccount]):
         stmt = select(UserAccount).where(UserAccount.driver_id == driver_id).limit(1)
         return self.db.execute(stmt).scalar_one_or_none()
 
-    def list_customers_with_accounts(self) -> List[tuple[Customer, Optional[str], Optional[str]]]:
+    def list_customers_with_accounts(
+        self,
+    ) -> List[tuple[Customer, Optional[int], Optional[str], Optional[str]]]:
         stmt = (
-            select(Customer, UserAccount.username, UserAccount.avatar_url)
+            select(Customer, UserAccount.id, UserAccount.username, UserAccount.avatar_url)
             .outerjoin(UserAccount, UserAccount.customer_id == Customer.id)
             .order_by(Customer.id.desc())
         )
         return list(self.db.execute(stmt).all())
 
-    def list_drivers_with_accounts(self) -> List[tuple[DriverProfile, Optional[str], Optional[str]]]:
+    def list_drivers_with_accounts(
+        self,
+    ) -> List[tuple[DriverProfile, Optional[int], Optional[str], Optional[str]]]:
         stmt = (
-            select(DriverProfile, UserAccount.username, UserAccount.avatar_url)
+            select(DriverProfile, UserAccount.id, UserAccount.username, UserAccount.avatar_url)
             .outerjoin(UserAccount, UserAccount.driver_id == DriverProfile.id)
             .order_by(DriverProfile.id.desc())
         )

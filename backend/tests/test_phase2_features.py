@@ -20,6 +20,7 @@ from app.models.enums import (
     RentalType,
 )
 from app.schemas.schemas import (
+    BookingApprovalRequest,
     ContractCreateRequest,
     ContractMessageCreate,
     ContractReviewCreateRequest,
@@ -164,7 +165,7 @@ def test_gplx_verification_and_2024_license_classes(phase2_db):
                 expected_end_date=date(2026, 12, 13),
             )
         )
-        assert ok_auto.status == ContractStatus.AWAITING_DEPOSIT
+        assert ok_auto.status == ContractStatus.REQUESTED
 
         with pytest.raises(HTTPException) as exc_manual:
             r_svc.create_contract_and_handover(
@@ -209,7 +210,7 @@ def test_gplx_verification_and_2024_license_classes(phase2_db):
                 expected_end_date=date(2026, 12, 17),
             )
         )
-        assert ok_16.status == ContractStatus.AWAITING_DEPOSIT
+        assert ok_16.status == ContractStatus.REQUESTED
 
 
 # =========================================================================================
@@ -326,6 +327,7 @@ def test_trip_extension_two_way_reviews_owner_metrics_and_notifications(phase2_d
                 expected_end_date=date(2026, 11, 1),
             )
         )
+        r_svc.approve_booking_request(c_temp.id, BookingApprovalRequest(actor_role="DRIVER"))
         cust1 = r_svc.customer_dal.get_by_phone("0977111222")
         lic_svc.review_customer_license(cust1.id, approve=True, license_class="B")
 
@@ -342,6 +344,7 @@ def test_trip_extension_two_way_reviews_owner_metrics_and_notifications(phase2_d
                 deposit_proof_image_url="https://example.com/bill_vf8.jpg",
             )
         )
+        r_svc.approve_booking_request(trip.id, BookingApprovalRequest(actor_role="DRIVER"))
         r_svc.confirm_deposit(trip.id, DepositConfirmRequest(actor_role="DRIVER"))
 
         # Kiểm tra quét nhắc lịch sắp nhận xe (còn 2 giờ trước start_datetime 08:00 ngày 10/12)
@@ -385,7 +388,7 @@ def test_trip_extension_two_way_reviews_owner_metrics_and_notifications(phase2_d
         assert trip.total_amount == old_total + ext.additional_amount
 
         # Nếu có đơn khác giữ lịch ngày 2026-12-13 -> yêu cầu gia hạn tiếp sang 2026-12-13 phải bị chặn 409!
-        r_svc.create_contract_and_handover(
+        next_c = r_svc.create_contract_and_handover(
             ContractCreateRequest(
                 vehicle_id=car.id,
                 customer_name="Khách Kế Tiếp",
@@ -396,6 +399,7 @@ def test_trip_extension_two_way_reviews_owner_metrics_and_notifications(phase2_d
                 expected_end_date=date(2026, 12, 14),
             )
         )
+        r_svc.approve_booking_request(next_c.id, BookingApprovalRequest(actor_role="DRIVER"))
         with pytest.raises(HTTPException) as exc_ext_conflict:
             r_svc.request_extension(
                 trip.id,

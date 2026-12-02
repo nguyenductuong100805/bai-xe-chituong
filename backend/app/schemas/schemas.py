@@ -112,7 +112,7 @@ class VehicleCreate(BaseModel):
     image_url: Optional[str] = None
     gallery_images: List[str] = Field(default_factory=list)
     walkaround_video_url: Optional[str] = None
-    instant_book: bool = True
+    instant_book: bool = False
     no_collateral: bool = False
     delivery_available: bool = True
     delivery_free_km: int = Field(default=5, ge=0)
@@ -258,7 +258,7 @@ class VehicleOut(BaseModel):
                 return []
         return v
 
-    instant_book: bool = True
+    instant_book: bool = False
     no_collateral: bool
     delivery_available: bool
     delivery_free_km: int
@@ -329,6 +329,7 @@ class CustomerOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
+    user_id: Optional[int] = None
     username: Optional[str] = None
     full_name: str
     avatar_url: Optional[str] = None
@@ -352,6 +353,7 @@ class DriverProfileOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
+    user_id: Optional[int] = None
     username: Optional[str] = None
     full_name: str
     avatar_url: Optional[str] = None
@@ -530,6 +532,7 @@ class ContractCreateRequest(BaseModel):
     collateral_type: str = "MONEY"
     deposit_amount: float = Field(default=0.0, ge=0)
     deposit_proof_image_url: Optional[str] = None
+    require_owner_approval_first: bool = False
     auto_handover: bool = False
 
     handover_odometer: Optional[int] = Field(default=None, ge=0)
@@ -945,3 +948,35 @@ class DashboardSummary(BaseModel):
     total_platform_fees: float = 0.0
     total_revenue: float
     total_extra_fees: float
+
+
+class DirectMessageSendRequest(BaseModel):
+    target_user_id: Optional[int] = None
+    message: str = Field(..., min_length=1, max_length=2000)
+    image_url: Optional[str] = None
+
+
+class DirectMessageOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    user_id: int
+    sender_role: str
+    sender_name: str
+    message: str
+    image_url: Optional[str] = None
+    is_read: bool
+    created_at: datetime
+
+
+class DirectMessageThreadSummaryOut(BaseModel):
+    user_id: int
+    username: str
+    role: str
+    full_name: str
+    avatar_url: Optional[str] = None
+    phone: Optional[str] = None
+    unread_count: int = 0
+    last_message: Optional[str] = None
+    last_sender_role: Optional[str] = None
+    last_message_at: Optional[datetime] = None

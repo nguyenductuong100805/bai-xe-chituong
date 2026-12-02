@@ -21,6 +21,7 @@ import CalendarBoard from "./components/CalendarBoard";
 import ContractsWorkspaceView from "./components/ContractsWorkspaceView";
 import CustomerPortalView from "./components/CustomerPortalView";
 import DashboardView from "./components/DashboardView";
+import DirectAdminChatView from "./components/DirectAdminChatView";
 import DriverPortalView from "./components/DriverPortalView";
 import DriversDispatchView from "./components/DriversDispatchView";
 import FleetManagementView from "./components/FleetManagementView";
@@ -73,6 +74,9 @@ export default function App() {
 
   const [detailVehicleId, setDetailVehicleId] = useState(null);
   const [checkoutContract, setCheckoutContract] = useState(null);
+  const [adminMsgSubTab, setAdminMsgSubTab] = useState("DIRECT"); // DIRECT | CONTRACT
+  const [directChatTargetUserId, setDirectChatTargetUserId] = useState(null);
+  const [adminDirectUnread, setAdminDirectUnread] = useState(0);
 
   const handleLoginSuccess = useCallback(
     (authData) => {
@@ -99,13 +103,17 @@ export default function App() {
     if (!auth) return;
     try {
       const isAdmin = auth.role === "ADMIN";
-      const [dash, vehs, ctrs, msgSum] = await Promise.all([
+      const [dash, vehs, ctrs, msgSum, directUnread] = await Promise.all([
         isAdmin ? api.getDashboard().catch(() => null) : Promise.resolve(null),
         api.getVehicles(),
         auth.access_token ? api.getContracts().catch(() => []) : Promise.resolve([]),
         auth.access_token ? api.getMessagesSummary().catch(() => ({})) : Promise.resolve({}),
+        isAdmin && auth.access_token
+          ? api.getDirectUnreadCount().catch(() => ({ unread_count: 0 }))
+          : Promise.resolve({ unread_count: 0 }),
       ]);
       if (isAdmin && dash) setDashboard(dash);
+      if (isAdmin) setAdminDirectUnread(directUnread?.unread_count || 0);
       setVehicles(vehs);
       setContracts(ctrs);
       setMessagesSummary(msgSum || {});
@@ -267,6 +275,11 @@ export default function App() {
                     {dashboard.open_incidents_count}
                   </span>
                 )}
+                {item.id === "MESSAGES" && adminDirectUnread > 0 && (
+                  <span className="rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                    {adminDirectUnread}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -380,13 +393,59 @@ export default function App() {
           )}
 
           {activeTab === "MESSAGES" && (
-            <MessagesInboxView
-              contracts={contracts}
-              messagesSummary={messagesSummary}
-              actorRole="ADMIN"
-              actorName={adminDisplayName}
-              onRefresh={loadAll}
-            />
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs">
+                <div>
+                  <h2 className="text-lg font-extrabold text-[#131b2e]">
+                    Trung tâm Hộp thư & Tin nhắn Hỗ trợ
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Nhắn tin riêng 1-1 với bất kỳ Chủ xe / Khách hàng nào hoặc theo dõi trao đổi theo từng hợp đồng.
+                  </p>
+                </div>
+                <div className="inline-flex rounded-xl bg-slate-100 p-1 text-xs font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setAdminMsgSubTab("DIRECT")}
+                    className={`rounded-lg px-3.5 py-2 transition ${
+                      adminMsgSubTab === "DIRECT"
+                        ? "bg-[#00236f] text-white shadow-xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    Nhắn tin riêng Người dùng {adminDirectUnread > 0 ? `(${adminDirectUnread} mới)` : ""}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAdminMsgSubTab("CONTRACT")}
+                    className={`rounded-lg px-3.5 py-2 transition ${
+                      adminMsgSubTab === "CONTRACT"
+                        ? "bg-[#00236f] text-white shadow-xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    Hội thoại theo Hợp đồng ({contracts.length})
+                  </button>
+                </div>
+              </div>
+
+              {adminMsgSubTab === "DIRECT" ? (
+                <DirectAdminChatView
+                  mode="ADMIN"
+                  currentUser={auth}
+                  initialTargetUserId={directChatTargetUserId}
+                  onUnreadChanged={(cnt) => setAdminDirectUnread(cnt)}
+                />
+              ) : (
+                <MessagesInboxView
+                  contracts={contracts}
+                  messagesSummary={messagesSummary}
+                  actorRole="ADMIN"
+                  actorName={adminDisplayName}
+                  onRefresh={loadAll}
+                />
+              )}
+            </div>
           )}
 
           {activeTab === "DRIVERS" && (
@@ -394,6 +453,11 @@ export default function App() {
               vehicles={filteredVehicles}
               contracts={contracts}
               onCheckoutContract={(c) => setCheckoutContract(c)}
+              onOpenDirectChat={(targetUid) => {
+                setDirectChatTargetUserId(targetUid);
+                setAdminMsgSubTab("DIRECT");
+                setActiveTab("MESSAGES");
+              }}
             />
           )}
 

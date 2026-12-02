@@ -89,7 +89,7 @@ class Vehicle(Base):
     gallery_images: Mapped[Optional[str]] = mapped_column(Text, nullable=True)  # JSON array of image URLs
     walkaround_video_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
-    instant_book: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    instant_book: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     no_collateral: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     delivery_available: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     delivery_free_km: Mapped[int] = mapped_column(Integer, default=5, nullable=False)
@@ -546,3 +546,24 @@ class Incident(Base):
     resolved_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
 
     contract: Mapped["RentalContract"] = relationship(back_populates="incidents")
+
+
+class DirectMessage(Base):
+    """Tin nhắn trao đổi riêng 1-1 giữa Ban quản trị (Admin) và từng tài khoản Chủ xe / Khách hàng."""
+
+    __tablename__ = "direct_messages"
+    __table_args__ = (
+        Index("ix_direct_messages_user_created", "user_id", "created_at"),
+        Index("ix_direct_messages_user_unread", "user_id", "is_read"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("user_accounts.id"), nullable=False, index=True
+    )
+    sender_role: Mapped[str] = mapped_column(String(20), nullable=False)  # ADMIN | CUSTOMER | DRIVER
+    sender_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    image_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    is_read: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, nullable=False)

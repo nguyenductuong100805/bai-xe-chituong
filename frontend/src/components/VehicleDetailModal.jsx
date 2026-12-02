@@ -366,9 +366,9 @@ export default function VehicleDetailModal({
                     </div>
                   </div>
                   <div className="rounded-xl bg-white p-2.5">
-                    <div className="text-slate-500">Chế độ đặt xe</div>
+                    <div className="text-slate-500">Quy trình đặt xe</div>
                     <div className="mt-0.5 text-sm font-extrabold text-emerald-700">
-                      {detail.instant_book !== false ? "⚡ Đặt giữ lịch ngay" : "Chủ xe duyệt đơn"}
+                      Chốt lịch trước • Cọc sau
                     </div>
                   </div>
                 </div>

@@ -21,6 +21,7 @@ import {
   formatMoneyInput,
   formatVND,
   formatVehicleName,
+  getUnifiedVehicleBadge,
   parseMoneyInput,
 } from "../utils/format";
 
@@ -316,16 +317,14 @@ export default function FleetManagementView({
                   <th className="whitespace-nowrap px-4 py-3">Chủ xe / Khu vực</th>
                   <th className="whitespace-nowrap px-4 py-3">Thông số</th>
                   <th className="whitespace-nowrap px-4 py-3">Giá thuê</th>
-                  <th className="whitespace-nowrap px-4 py-3">Trạng thái hiển thị & Vận hành</th>
+                  <th className="whitespace-nowrap px-4 py-3">Trạng thái</th>
                   <th className="whitespace-nowrap px-4 py-3 text-right">Quản lý & Thao tác</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filtered.map((v) => {
-                  const meta = STATUS_META[v.status] || STATUS_META.AVAILABLE;
+                  const uni = getUnifiedVehicleBadge(v);
                   const listingKey = v.listing_status || "APPROVED";
-                  const listingMeta =
-                    LISTING_STATUS_META[listingKey] || LISTING_STATUS_META.APPROVED;
                   return (
                     <tr key={v.id} className="hover:bg-[#f2f3ff]/50">
                       <td className="px-4 py-3">
@@ -394,21 +393,14 @@ export default function FleetManagementView({
                         <div className="text-[11px] text-slate-500">{formatVND(v.monthly_rate)}/tháng</div>
                       </td>
 
-                      {/* Trạng thái trên cùng 1 hàng, phân màu rõ ràng, không xuống dòng */}
+                      {/* 1 Nhãn trạng thái gọn gàng duy nhất */}
                       <td className="px-4 py-3">
-                        <div className="flex items-center gap-1.5 whitespace-nowrap">
-                          <span
-                            className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${meta.badge}`}
-                          >
-                            <span className={`h-1.5 w-1.5 rounded-full ${meta.dot}`} />
-                            {meta.label}
-                          </span>
-                          <span
-                            className={`whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${listingMeta.cls}`}
-                          >
-                            {listingMeta.label}
-                          </span>
-                        </div>
+                        <span
+                          className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${uni.badge}`}
+                        >
+                          <span className={`h-1.5 w-1.5 rounded-full ${uni.dot}`} />
+                          {uni.label}
+                        </span>
                       </td>
 
                       <td className="px-4 py-3 text-right">
@@ -497,10 +489,8 @@ export default function FleetManagementView({
       ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
           {filtered.map((v) => {
-            const meta = STATUS_META[v.status] || STATUS_META.AVAILABLE;
+            const uni = getUnifiedVehicleBadge(v);
             const listingKey = v.listing_status || "APPROVED";
-            const listingMeta =
-              LISTING_STATUS_META[listingKey] || LISTING_STATUS_META.APPROVED;
             return (
               <div
                 key={v.id}
@@ -516,14 +506,8 @@ export default function FleetManagementView({
                         {v.license_plate} • {v.seats} chỗ • {RENTAL_TYPE_LABEL[v.rental_type]}
                       </p>
                     </div>
-                    <span className={`shrink-0 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-semibold ${meta.badge}`}>
-                      {meta.label}
-                    </span>
-                  </div>
-
-                  <div className="mt-2">
-                    <span className={`inline-block whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${listingMeta.cls}`}>
-                      {listingMeta.label}
+                    <span className={`shrink-0 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-semibold ${uni.badge}`}>
+                      {uni.label}
                     </span>
                   </div>
 

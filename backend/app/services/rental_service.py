@@ -470,11 +470,14 @@ class RentalService:
             deposit_timeout_min = int(policies.get("deposit_payment_timeout_minutes", 60.0))
             has_proof = bool(payload.deposit_proof_image_url and payload.deposit_proof_image_url.strip())
 
+            # Quy trình chuẩn toàn sàn:
+            # Mọi đơn khách đặt trực tuyến (require_owner_approval_first=True hoặc xe mặc định instant_book=False)
+            # luôn vào bước REQUESTED để chủ xe kiểm tra giờ lấy xe & chốt lịch trước, sau đó khách mới chuyển cọc!
             if payload.auto_handover:
                 initial_status = ContractStatus.CONFIRMED
                 approval_deadline = None
                 deposit_deadline = None
-            elif not vehicle.instant_book:
+            elif payload.require_owner_approval_first or not vehicle.instant_book:
                 initial_status = ContractStatus.REQUESTED
                 approval_deadline = now + timedelta(minutes=approval_timeout_min)
                 deposit_deadline = None
@@ -530,7 +533,7 @@ class RentalService:
                 collateral_type=effective_collateral,
                 deposit_amount=quote.deposit_amount,
                 remaining_amount_on_pickup=quote.remaining_amount_on_pickup,
-                deposit_proof_image_url=payload.deposit_proof_image_url if vehicle.instant_book else None,
+                deposit_proof_image_url=None,
                 deposit_confirmed=bool(payload.auto_handover),
                 pricing_breakdown_json=json.dumps(quote.to_dict(), ensure_ascii=False),
                 handover_odometer=handover_odo,
@@ -579,8 +582,8 @@ class RentalService:
                 self.contract_dal.update(contract)
                 self.contract_dal.add_state_log(c_log)
 
-            # Thông báo in-app cho Chủ xe & Khách hàng (tiếng Việt dễ hiểu, không lộ mã nội bộ)
-            status_vi = CONTRACT_STATUS_VI.get(contract.status.value, "Mới khởi tạo")
+            # Thông báo in-app cho Chủ xe & Khách hàng kèm rõ lịch hẹn lấy xe / đón khách
+            pickup_time_str = start_dt.strftime("%H:%M ngày %d/%m/%Y")
             if vehicle.driver_id:
                 self.notif_dal.push(
                     recipient_role="DRIVER",
@@ -588,10 +591,10 @@ class RentalService:
                     category="BOOKING_STATE",
                     contract_id=contract.id,
                     vehicle_id=vehicle.id,
-                    title=f"Đơn đặt xe mới ({code})",
+                    title=f"Yêu cầu đặt xe mới ({code})",
                     message=(
-                        f"Khách {customer.full_name} vừa đặt xe {vehicle.license_plate} "
-                        f"({status_vi})."
+                        f"Khách {customer.full_name} đặt xe {vehicle.license_plate}, "
+                        f"hẹn lấy xe / đón khách lúc {pickup_time_str}. Vui lòng kiểm tra và chốt lịch!"
                     ),
                 )
             self.notif_dal.push(
@@ -600,8 +603,11 @@ class RentalService:
                 category="BOOKING_STATE",
                 contract_id=contract.id,
                 vehicle_id=vehicle.id,
-                title=f"Đã tạo đơn {code}",
-                message=f"Đơn thuê xe {vehicle.brand} {vehicle.model} hiện đang ở bước: {status_vi}.",
+                title=f"Đã gửi yêu cầu đặt xe {code}",
+                message=(
+                    f"Lịch hẹn lấy xe / đón khách lúc {pickup_time_str} đã gửi tới chủ xe. "
+                    "Sau khi chủ xe chốt lịch duyệt đơn, bạn mới cần chuyển khoản tiền cọc."
+                ),
             )
 
             contract_id = contract.id
@@ -664,16 +670,18 @@ class RentalService:
             self.contract_dal.update(contract)
             self.contract_dal.add_state_log(approve_log)
 
+            pickup_str = start_dt.strftime("%H:%M ngày %d/%m/%Y")
             self.notif_dal.push(
                 recipient_role="CUSTOMER",
                 recipient_id=contract.customer_id,
                 category="BOOKING_STATE",
                 contract_id=contract.id,
                 vehicle_id=contract.vehicle_id,
-                title=f"Chủ xe đã duyệt đơn {contract.contract_code}!",
+                title=f"Chủ xe đã chốt lịch đơn {contract.contract_code}!",
                 message=(
-                    f"Vui lòng chuyển khoản cọc {int(contract.deposit_amount):,}đ trong vòng "
-                    f"{deposit_timeout_min} phút để khóa lịch chính thức."
+                    f"Chủ xe đã đồng ý chốt lịch giao xe / đón khách lúc {pickup_str}. "
+                    f"Bây giờ bạn có thể chuyển khoản cọc {int(contract.deposit_amount):,}đ trong vòng "
+                    f"{deposit_timeout_min} phút để giữ xe chính thức."
                 ),
             )
 
@@ -806,9 +814,13 @@ class RentalService:
         if not contract:
             raise HTTPException(status_code=404, detail="Không tìm thấy hợp đồng.")
 
+        # Idempotent guard: nếu đơn đã được duyệt nhận cọc rồi thì trả về luôn, không báo lỗi trùng thao tác
+        if contract.status == ContractStatus.CONFIRMED and contract.deposit_confirmed:
+            return contract
+
         actor_role = payload.actor_role if payload else "DRIVER"
         actor_name = payload.actor_name if payload else None
-        note = (payload.note if payload else None) or "Chủ xe xác nhận đã nhận đủ tiền cọc giữ chỗ."
+        note = (payload.note if payload else None) or "Chủ xe đã kiểm tra biên lai cọc và duyệt chính thức cho khách thuê xe."
 
         with transaction_scope(self.db):
             try:

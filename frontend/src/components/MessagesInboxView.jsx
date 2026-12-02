@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CheckCircle2, MessageSquare, Send, XCircle } from "lucide-react";
+import { CheckCircle2, Eye, MessageSquare, Send, XCircle } from "lucide-react";
 import { api } from "../api/client";
 import {
   CONTRACT_STATUS_META,
   ROLE_LABEL_VI,
   formatDate,
   formatMoneyInput,
+  formatPickupScheduleSummary,
   formatVND,
   formatVehicleName,
   parseMoneyInput,
 } from "../utils/format";
+import ContractDetailModal from "./ContractDetailModal";
 
 export default function MessagesInboxView({
   contracts = [],
@@ -34,6 +36,7 @@ export default function MessagesInboxView({
   const [refundInput, setRefundInput] = useState(0);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState("");
+  const [detailModalOpen, setDetailModalOpen] = useState(false);
   const messagesBoxRef = useRef(null);
   const lastCountRef = useRef(0);
 
@@ -52,7 +55,7 @@ export default function MessagesInboxView({
       setRefundInput(Math.round((activeContract.deposit_amount || 0) * 0.5));
       setSendError("");
     }
-  }, [activeContractId]);
+  }, [activeContractId, activeContract?.status]);
 
   const scrollToBottom = useCallback(() => {
     const el = messagesBoxRef.current;
@@ -272,22 +275,37 @@ export default function MessagesInboxView({
                     </div>
                     <p className="mt-0.5 text-xs text-slate-500">
                       Khách: <strong>{activeContract.customer?.full_name}</strong> ({activeContract.customer?.phone})
-                      {" • "}Chủ xe: <strong>{activeContract.vehicle?.driver_name || activeContract.vehicle?.owner_name || "Bãi Xe Chí Tường"}</strong>
-                      {" • "}Lịch: {formatDate(activeContract.start_date)} → {formatDate(activeContract.expected_end_date)}
+                      {" • "}<span className="font-semibold text-[#004e5c]">{formatPickupScheduleSummary(activeContract)}</span>
                     </p>
                   </div>
 
-                  {actorRole !== "CUSTOMER" &&
-                    !activeContract.deposit_confirmed &&
-                    ["AWAITING_DEPOSIT", "DEPOSIT_SUBMITTED"].includes(activeContract.status) && (
-                      <button
-                        type="button"
-                        onClick={handleConfirmDeposit}
-                        className="whitespace-nowrap rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
-                      >
-                        Xác nhận đã nhận cọc ({formatVND(activeContract.deposit_amount)})
-                      </button>
-                    )}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setDetailModalOpen(true)}
+                      className="inline-flex items-center gap-1 whitespace-nowrap rounded-xl border border-[#00236f] bg-[#f2f3ff] px-3 py-1.5 text-xs font-bold text-[#00236f] hover:bg-[#e2e7ff]"
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      {actorRole !== "CUSTOMER" &&
+                      ["REQUESTED", "AWAITING_DEPOSIT", "DEPOSIT_SUBMITTED"].includes(
+                        activeContract.status
+                      )
+                        ? "Xem chi tiết đơn & Duyệt"
+                        : "Xem chi tiết đơn"}
+                    </button>
+
+                    {actorRole !== "CUSTOMER" &&
+                      !activeContract.deposit_confirmed &&
+                      activeContract.status === "DEPOSIT_SUBMITTED" && (
+                        <button
+                          type="button"
+                          onClick={handleConfirmDeposit}
+                          className="whitespace-nowrap rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
+                        >
+                          Duyệt nhận cọc ({formatVND(activeContract.deposit_amount)})
+                        </button>
+                      )}
+                  </div>
                 </div>
 
                 {sendError && (
@@ -397,6 +415,16 @@ export default function MessagesInboxView({
             )}
           </div>
         </div>
+      )}
+
+      {detailModalOpen && activeContract && (
+        <ContractDetailModal
+          contract={activeContract}
+          viewerRole={actorRole}
+          actorName={actorName}
+          onClose={() => setDetailModalOpen(false)}
+          onUpdated={onRefresh}
+        />
       )}
     </div>
   );

@@ -6,12 +6,14 @@ import {
   Clock,
   Compass,
   ExternalLink,
+  Eye,
   FileText,
   Lock,
   LogOut,
   MapPin,
   MessageSquare,
   Phone,
+  QrCode,
   Save,
   ShieldAlert,
   ShieldCheck,
@@ -30,12 +32,15 @@ import {
   RENTAL_TYPE_LABEL,
   formatDate,
   formatDateTime,
+  formatPickupScheduleSummary,
   formatVND,
   formatVehicleName,
 } from "../utils/format";
 import BookingModal from "./BookingModal";
 import ChatWidget from "./ChatWidget";
 import ContractChatModal from "./ContractChatModal";
+import ContractDetailModal from "./ContractDetailModal";
+import DirectAdminChatView from "./DirectAdminChatView";
 import HandoverConfirmModal from "./HandoverConfirmModal";
 import IncidentReportModal from "./IncidentReportModal";
 import LiveRentalTimer from "./LiveRentalTimer";
@@ -63,6 +68,8 @@ export default function CustomerPortalView({
   const [extensionContract, setExtensionContract] = useState(null);
   const [reviewContract, setReviewContract] = useState(null);
   const [incidentContract, setIncidentContract] = useState(null);
+  const [detailContract, setDetailContract] = useState(null);
+  const [adminUnreadCount, setAdminUnreadCount] = useState(0);
   const [kycSignedLinks, setKycSignedLinks] = useState(null);
   const [uploadingDepositId, setUploadingDepositId] = useState(null);
   const [uploadingLicense, setUploadingLicense] = useState(false);
@@ -119,7 +126,11 @@ export default function CustomerPortalView({
   // Tự động đồng bộ ngay trạng thái duyệt GPLX từ server khi chuyển tab hoặc đang chờ duyệt
   useEffect(() => {
     syncFreshProfile();
-  }, [tab]);
+    api
+      .getDirectUnreadCount()
+      .then((r) => setAdminUnreadCount(r?.unread_count || 0))
+      .catch(() => {});
+  }, [tab, contracts.length]);
 
   useEffect(() => {
     if (customer.license_status !== "PENDING") return undefined;
@@ -360,6 +371,23 @@ export default function CustomerPortalView({
             )}
           </button>
           <button
+            onClick={() => setTab("ADMIN_MESSAGES")}
+            className={`flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-left text-[13px] font-semibold ${
+              tab === "ADMIN_MESSAGES"
+                ? "bg-[#00236f] text-white"
+                : "text-[#444651] hover:bg-[#f2f3ff]"
+            }`}
+          >
+            <span className="flex items-center gap-3">
+              <ShieldCheck className="h-4 w-4" /> Tin nhắn từ Admin
+            </span>
+            {adminUnreadCount > 0 && (
+              <span className="rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                {adminUnreadCount} mới
+              </span>
+            )}
+          </button>
+          <button
             onClick={() => setTab("PROFILE")}
             className={`flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-left text-[13px] font-semibold ${
               tab === "PROFILE"
@@ -430,7 +458,15 @@ export default function CustomerPortalView({
                 tab === "MESSAGES" ? "bg-[#00236f] text-white" : "bg-slate-100"
               }`}
             >
-              Tin nhắn {unreadCount > 0 ? `(${unreadCount})` : ""}
+              Chủ xe {unreadCount > 0 ? `(${unreadCount})` : ""}
+            </button>
+            <button
+              onClick={() => setTab("ADMIN_MESSAGES")}
+              className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
+                tab === "ADMIN_MESSAGES" ? "bg-[#00236f] text-white" : "bg-slate-100"
+              }`}
+            >
+              Admin {adminUnreadCount > 0 ? `(${adminUnreadCount})` : ""}
             </button>
             <button
               onClick={() => setTab("PROFILE")}
@@ -596,6 +632,9 @@ export default function CustomerPortalView({
                               <strong>{formatVND(c.total_amount)}</strong> &bull; Cọc:{" "}
                               <strong>{formatVND(c.deposit_amount)}</strong>
                             </p>
+                            <p className="mt-1 text-xs font-semibold text-[#00236f]">
+                              ⏰ {formatPickupScheduleSummary(c)}
+                            </p>
                             {c.rental_type === "WITH_DRIVER" && (
                               <p className="mt-1 text-xs font-medium text-[#004e5c]">
                                 Gói: <strong>{CHAUFFEUR_PACKAGE_LABEL[c.chauffeur_package] || "Có tài xế"}</strong>
@@ -642,21 +681,31 @@ export default function CustomerPortalView({
                         )}
 
                         {c.status === "AWAITING_DEPOSIT" && (
-                          <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-900">
-                            <div className="font-bold">
-                              Vui lòng chuyển cọc {formatVND(c.deposit_amount)}
+                          <div className="mt-3 rounded-xl border border-emerald-300 bg-emerald-50/70 p-3.5 text-xs text-emerald-950">
+                            <div className="font-extrabold">
+                              ✓ Chủ xe đã chốt lịch giao xe / đón khách! Vui lòng chuyển khoản cọc{" "}
+                              {formatVND(c.deposit_amount)}
                               {c.deposit_deadline_at ? ` trước ${formatDateTime(c.deposit_deadline_at)}` : ""}:
                             </div>
-                            <label className="mt-2 inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 font-semibold text-white hover:bg-emerald-700">
-                              <Upload className="h-3.5 w-3.5" />
-                              {uploadingDepositId === c.id ? "Đang tải..." : "Tải ảnh biên lai đã chuyển cọc"}
-                              <input
-                                type="file"
-                                accept="image/*"
-                                className="hidden"
-                                onChange={(e) => handleUploadContractDeposit(c, e.target.files?.[0])}
-                              />
-                            </label>
+                            <div className="mt-2 flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setDetailContract(c)}
+                                className="inline-flex items-center gap-1.5 rounded-xl bg-[#00236f] px-3.5 py-2 font-bold text-white hover:bg-[#1e3a8a]"
+                              >
+                                <QrCode className="h-3.5 w-3.5" /> Xem số tài khoản / Mã QR Chủ xe & Nộp biên lai
+                              </button>
+                              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 font-semibold text-white hover:bg-emerald-700">
+                                <Upload className="h-3.5 w-3.5" />
+                                {uploadingDepositId === c.id ? "Đang tải..." : "Tải nhanh ảnh biên lai cọc"}
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  className="hidden"
+                                  onChange={(e) => handleUploadContractDeposit(c, e.target.files?.[0])}
+                                />
+                              </label>
+                            </div>
                           </div>
                         )}
 
@@ -689,6 +738,14 @@ export default function CustomerPortalView({
                         )}
 
                         <div className="mt-4 flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setDetailContract(c)}
+                            className="flex items-center gap-1.5 rounded-xl border border-[#00236f] bg-white px-3.5 py-2 text-xs font-bold text-[#00236f] hover:bg-[#f2f3ff]"
+                          >
+                            <Eye className="h-3.5 w-3.5" /> Xem chi tiết đơn
+                          </button>
+
                           <button
                             onClick={() => setChatContract(c)}
                             className="flex items-center gap-1.5 rounded-xl bg-[#00236f] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#1e3a8a]"
@@ -793,6 +850,14 @@ export default function CustomerPortalView({
               actorRole="CUSTOMER"
               actorName={profileForm.full_name}
               onRefresh={onRefresh}
+            />
+          )}
+
+          {tab === "ADMIN_MESSAGES" && (
+            <DirectAdminChatView
+              mode="USER"
+              currentUser={auth}
+              onUnreadChanged={(cnt) => setAdminUnreadCount(cnt)}
             />
           )}
 
@@ -1283,6 +1348,19 @@ export default function CustomerPortalView({
             setIncidentContract(null);
             setActionMsg("Đã gửi báo cáo sự cố/khiếu nại lên Ban quản trị!");
             onRefresh();
+          }}
+        />
+      )}
+
+      {detailContract && (
+        <ContractDetailModal
+          contract={detailContract}
+          viewerRole="CUSTOMER"
+          actorName={profileForm.full_name}
+          onClose={() => setDetailContract(null)}
+          onUpdated={() => {
+            onRefresh();
+            setActionMsg("Đã cập nhật thông tin hợp đồng thành công!");
           }}
         />
       )}

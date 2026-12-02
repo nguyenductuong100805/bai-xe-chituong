@@ -43,9 +43,11 @@ from app.routers.contracts import confirm_deposit
 from app.routers.reports import get_owner_revenue_report
 from app.routers.vehicles import update_vehicle_listing_settings
 from app.schemas.schemas import (
+    BookingApprovalRequest,
     ContractCreateRequest,
     CustomerRegisterRequest,
     DepositConfirmRequest,
+    DepositSubmitRequest,
     HandoverConfirmRequest,
     IncidentCreateRequest,
     IncidentResolveRequest,
@@ -231,6 +233,9 @@ def test_incidents_adjudication_owner_revenue_and_admin_dashboard(phase3_db):
                 end_time="08:00",
             )
         )
+        assert c.status == ContractStatus.REQUESTED
+        c = r_svc.approve_booking_request(c.id, BookingApprovalRequest(actor_role="DRIVER"))
+        assert c.status == ContractStatus.AWAITING_DEPOSIT
         c = r_svc.confirm_deposit(c.id, DepositConfirmRequest(actor_role="DRIVER"))
         r_svc.confirm_handover(c.id, HandoverConfirmRequest(actor_role="CUSTOMER"))
         c = r_svc.confirm_handover(c.id, HandoverConfirmRequest(actor_role="DRIVER"))
@@ -428,7 +433,7 @@ def test_rbac_ownership_sensitive_masking_and_kyc_signed_urls(phase3_db):
             )
         assert exc_veh_403.value.status_code == 403
 
-        # 3. Khách tạo đơn đặt xe -> đang ở AWAITING_DEPOSIT (chưa CONFIRMED)
+        # 3. Khách tạo đơn đặt xe trực tuyến -> luôn vào REQUESTED trước -> Chủ xe duyệt chốt lịch -> AWAITING_DEPOSIT
         contract = r_svc.create_contract_and_handover(
             ContractCreateRequest(
                 vehicle_id=car_a.id,
@@ -437,11 +442,22 @@ def test_rbac_ownership_sensitive_masking_and_kyc_signed_urls(phase3_db):
                 customer_id_card=cust.id_card,
                 customer_driver_license="790123456789",
                 rental_type=RentalType.SELF_DRIVE,
+                require_owner_approval_first=True,
                 start_date=date(2026, 12, 25),
                 expected_end_date=date(2026, 12, 27),
             )
         )
+        assert contract.status == ContractStatus.REQUESTED
+        contract = r_svc.approve_booking_request(
+            contract.id,
+            BookingApprovalRequest(actor_role="DRIVER", note="Ok chốt lịch giao xe 08:00"),
+        )
         assert contract.status == ContractStatus.AWAITING_DEPOSIT
+        contract = r_svc.submit_deposit_proof(
+            contract.id,
+            DepositSubmitRequest(deposit_proof_image_url="https://example.com/receipt.jpg"),
+        )
+        assert contract.status == ContractStatus.DEPOSIT_SUBMITTED
 
         # Trước khi CONFIRMED:
         # - Khách xem đơn: địa chỉ bãi xe và SĐT chủ xe bị che, contact_unlocked = False
@@ -650,6 +666,12 @@ def test_prevent_same_customer_or_same_driver_running_two_cars_simultaneously(ph
             )
         )
         assert first_booking.id is not None
+        assert first_booking.status == ContractStatus.REQUESTED
+        # Chủ xe chốt lịch cho Khách A -> đơn sang AWAITING_DEPOSIT (khóa lịch tài xế driver_same)
+        first_booking = r_svc.approve_booking_request(
+            first_booking.id, BookingApprovalRequest(actor_role="DRIVER")
+        )
+        assert first_booking.status == ContractStatus.AWAITING_DEPOSIT
 
         # 1) Cùng Khách A đang có đơn Có tài xế chưa xong -> đặt thêm đơn Có tài xế khác (kể cả trùng giờ hay khác ngày) đều bị chặn 409!
         with pytest.raises(HTTPException) as exc_same_cust:
@@ -880,3 +902,45 @@ def test_durable_kyc_upload_and_cross_table_avatar_sync(phase3_db):
         sanitized_detail = sanitize_vehicle_out(detail, p_cust, is_detail=True)
         assert sanitized_detail.driver_avatar_url == new_drv_avt
         assert sanitized_detail.reviews[0].author_avatar_url == new_cust_avt
+
+        # 3. Kiểm tra kênh Tin nhắn riêng 1-1 giữa Admin và Khách hàng / Chủ xe
+        from app.routers.direct_messages import (
+            get_direct_unread_count,
+            get_my_direct_thread_with_admin,
+            get_user_thread_for_admin,
+            list_admin_direct_threads,
+            send_direct_message,
+        )
+        from app.schemas.schemas import DirectMessageSendRequest
+
+        p_admin = Principal(user_id=999, username="admin", role="ADMIN")
+        threads = list_admin_direct_threads(principal=p_admin, db=db)
+        assert len(threads) >= 2
+
+        # Admin gửi tin nhắn riêng cho Khách hàng -> Khách có 1 tin chưa đọc
+        send_direct_message(
+            payload=DirectMessageSendRequest(
+                target_user_id=cust_auth.user_id,
+                message="Chào bạn, Admin đã duyệt hồ sơ của bạn nhé!",
+            ),
+            principal=p_admin,
+            db=db,
+        )
+        assert get_direct_unread_count(principal=p_cust, db=db)["unread_count"] == 1
+
+        # Khách mở hộp thư Admin -> đọc được tin và số chưa đọc về 0
+        cust_msgs = get_my_direct_thread_with_admin(principal=p_cust, db=db)
+        assert len(cust_msgs) == 1
+        assert "Admin đã duyệt hồ sơ" in cust_msgs[0].message
+        assert get_direct_unread_count(principal=p_cust, db=db)["unread_count"] == 0
+
+        # Chủ xe nhắn lại cho Admin -> Admin thấy ngay 1 tin chưa đọc
+        send_direct_message(
+            payload=DirectMessageSendRequest(message="Nhờ Admin kiểm tra xe Camry mới đăng giúp mình!"),
+            principal=p_drv,
+            db=db,
+        )
+        assert get_direct_unread_count(principal=p_admin, db=db)["unread_count"] == 1
+        drv_msgs = get_user_thread_for_admin(target_user_id=drv_auth.user_id, principal=p_admin, db=db)
+        assert len(drv_msgs) == 1
+        assert get_direct_unread_count(principal=p_admin, db=db)["unread_count"] == 0

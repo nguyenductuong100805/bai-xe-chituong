@@ -98,12 +98,14 @@ def _build_auth_response(dal: AuthDAL, user: UserAccount) -> AuthResponse:
     cust_out = None
     if customer:
         c_dict = CustomerOut.model_validate(customer).model_dump()
+        c_dict["user_id"] = user.id
         c_dict["username"] = user.username
         c_dict["avatar_url"] = customer.avatar_url or user.avatar_url
         cust_out = CustomerOut(**c_dict)
     drv_out = None
     if driver:
         d_dict = DriverProfileOut.model_validate(driver).model_dump()
+        d_dict["user_id"] = user.id
         d_dict["username"] = user.username
         d_dict["avatar_url"] = driver.avatar_url or user.avatar_url
         drv_out = DriverProfileOut(**d_dict)
@@ -580,9 +582,10 @@ def list_customers(
 ):
     rows = AuthDAL(db).list_customers_with_accounts()
     result = []
-    for c, uname, acc_avatar in rows:
+    for c, uid, uname, acc_avatar in rows:
         sanitized = sanitize_customer_out(c, principal)
         data = sanitized.model_dump()
+        data["user_id"] = uid
         data["username"] = uname
         data["avatar_url"] = c.avatar_url or acc_avatar
         result.append(CustomerOut(**data))
@@ -596,8 +599,9 @@ def list_drivers(
 ):
     rows = AuthDAL(db).list_drivers_with_accounts()
     result = []
-    for d, uname, acc_avatar in rows:
+    for d, uid, uname, acc_avatar in rows:
         data = DriverProfileOut.model_validate(d).model_dump()
+        data["user_id"] = uid
         data["username"] = uname
         data["avatar_url"] = d.avatar_url or acc_avatar
         result.append(DriverProfileOut(**data))
