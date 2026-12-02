@@ -3,6 +3,7 @@ import { Car, Compass, FileText, LogOut, Save, User } from "lucide-react";
 import { api } from "../api/client";
 import { RENTAL_TYPE_LABEL, formatDate, formatVND } from "../utils/format";
 import BookingModal from "./BookingModal";
+import ChatWidget from "./ChatWidget";
 import MiotoExplore from "./MiotoExplore";
 import VehicleDetailModal from "./VehicleDetailModal";
 
@@ -357,6 +358,8 @@ export default function CustomerPortalView({
           }}
         />
       )}
+
+      <ChatWidget />
     </div>
   );
 }

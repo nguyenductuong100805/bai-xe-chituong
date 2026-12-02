@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from app.core.database import Base, SessionLocal, engine
-from app.routers import auth, contracts, vehicles
+from app.routers import auth, chat, contracts, vehicles
 from app.routers.auth import ensure_admin_account
 
 UPLOAD_DIR = Path("/tmp/uploads") if os.environ.get("VERCEL") else Path("uploads")
@@ -48,6 +48,7 @@ app.add_middleware(
 app.mount("/uploads", StaticFiles(directory=str(UPLOAD_DIR)), name="uploads")
 
 app.include_router(auth.router)
+app.include_router(chat.router)
 app.include_router(vehicles.router)
 app.include_router(contracts.router)
 

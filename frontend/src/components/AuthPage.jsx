@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Car, ShieldCheck, Upload, User, Users } from "lucide-react";
 import { api } from "../api/client";
+import ChatWidget from "./ChatWidget";
 
 const PUBLIC_ROLES = [
   { id: "CUSTOMER", label: "Khách hàng", icon: User },
@@ -386,6 +387,7 @@ export default function AuthPage({ isAdminRoute = false, onLoginSuccess }) {
           </form>
         </div>
       </div>
+      {!isAdminRoute && <ChatWidget />}
     </div>
   );
 }
