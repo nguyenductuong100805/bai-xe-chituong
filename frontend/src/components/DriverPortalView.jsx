@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   FileText,
   LogOut,
+  MessageSquare,
   PlusCircle,
   QrCode,
   Save,
@@ -870,6 +871,7 @@ export default function DriverPortalView({
                         {c.status === "ACTIVE" && (
                           <LiveRentalTimer
                             handoverAt={c.actual_handover_at}
+                            fallbackStartAt={c.created_at}
                             expectedEndAt={c.expected_end_datetime}
                           />
                         )}
@@ -894,6 +896,20 @@ export default function DriverPortalView({
                       )}
 
                       <div className="mt-3 flex flex-wrap gap-2">
+                        <button
+                          onClick={() => setChatContract(c)}
+                          className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold ${
+                            c.status === "NEGOTIATING_CANCEL"
+                              ? "border border-amber-400 bg-amber-100 text-amber-900"
+                              : "bg-[#00236f] text-white hover:bg-[#1e3a8a]"
+                          }`}
+                        >
+                          <MessageSquare className="h-3.5 w-3.5" />
+                          {c.status === "NEGOTIATING_CANCEL"
+                            ? "Xử lý thương lượng hủy cuốc!"
+                            : "Nhắn tin với khách"}
+                        </button>
+
                         {!c.deposit_confirmed && c.status !== "CANCELLED" && (
                           <button
                             onClick={() => handleConfirmDeposit(c.id)}
@@ -902,25 +918,17 @@ export default function DriverPortalView({
                             Xác nhận đã nhận cọc
                           </button>
                         )}
-                        {(c.status === "PENDING_HANDOVER" || c.status === "NEGOTIATING_CANCEL") && (
-                          <>
-                            <button
-                              onClick={() => setHandoverContract(c)}
-                              className="rounded-xl bg-[#00236f] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#1e3a8a]"
-                            >
-                              {c.owner_handover_confirmed
-                                ? "Đã xác nhận giao xe ✓"
-                                : "Xác nhận giao xe tại chỗ (+ Ảnh)"}
-                            </button>
-                            <button
-                              onClick={() => setChatContract(c)}
-                              className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-800"
-                            >
-                              {c.status === "NEGOTIATING_CANCEL"
-                                ? "Xử lý thương lượng hủy cuốc!"
-                                : "Nhắn tin với khách"}
-                            </button>
-                          </>
+                        {(c.status === "PENDING_HANDOVER" ||
+                          c.status === "NEGOTIATING_CANCEL" ||
+                          (c.status === "ACTIVE" && !c.actual_handover_at)) && (
+                          <button
+                            onClick={() => setHandoverContract(c)}
+                            className="rounded-xl border border-[#00236f] bg-[#f2f3ff] px-3.5 py-2 text-xs font-semibold text-[#00236f] hover:bg-[#e2e7ff]"
+                          >
+                            {c.owner_handover_confirmed
+                              ? "Đã xác nhận giao xe ✓"
+                              : "Xác nhận giao xe tại chỗ (+ Ảnh)"}
+                          </button>
                         )}
                         {c.status === "ACTIVE" && (
                           <button

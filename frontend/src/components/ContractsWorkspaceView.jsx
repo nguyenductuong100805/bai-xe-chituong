@@ -325,6 +325,7 @@ export default function ContractsWorkspaceView({
               {selectedContract.status === "ACTIVE" && (
                 <LiveRentalTimer
                   handoverAt={selectedContract.actual_handover_at}
+                  fallbackStartAt={selectedContract.created_at}
                   expectedEndAt={selectedContract.expected_end_datetime}
                 />
               )}

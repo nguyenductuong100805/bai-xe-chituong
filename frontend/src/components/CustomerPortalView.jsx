@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Car, Compass, FileText, LogOut, Save, User } from "lucide-react";
+import { Car, Compass, FileText, LogOut, MessageSquare, Save, User } from "lucide-react";
 import { api } from "../api/client";
 import { RENTAL_TYPE_LABEL, formatDate, formatVND } from "../utils/format";
 import BookingModal from "./BookingModal";
@@ -257,6 +257,7 @@ export default function CustomerPortalView({
                           {c.status === "ACTIVE" && (
                             <LiveRentalTimer
                               handoverAt={c.actual_handover_at}
+                              fallbackStartAt={c.created_at}
                               expectedEndAt={c.expected_end_datetime}
                             />
                           )}
@@ -278,28 +279,33 @@ export default function CustomerPortalView({
 
                         {/* Actions */}
                         <div className="mt-4 flex flex-wrap gap-2">
-                          {(c.status === "PENDING_HANDOVER" || c.status === "NEGOTIATING_CANCEL") && (
+                          <button
+                            onClick={() => setChatContract(c)}
+                            className="flex items-center gap-1.5 rounded-xl bg-[#00236f] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#1e3a8a]"
+                          >
+                            <MessageSquare className="h-3.5 w-3.5" /> Nhắn tin với Tài xế / Chủ xe
+                          </button>
+
+                          {(c.status === "PENDING_HANDOVER" ||
+                            c.status === "NEGOTIATING_CANCEL" ||
+                            (c.status === "ACTIVE" && !c.actual_handover_at)) && (
                             <>
                               <button
                                 onClick={() => setHandoverContract(c)}
-                                className="rounded-xl bg-[#00236f] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#1e3a8a]"
+                                className="rounded-xl border border-[#00236f] bg-[#f2f3ff] px-3.5 py-2 text-xs font-semibold text-[#00236f] hover:bg-[#e2e7ff]"
                               >
                                 {c.customer_handover_confirmed
                                   ? "Đã xác nhận nhận xe ✓ (Chờ chủ xe)"
                                   : "Xác nhận nhận xe tại chỗ (+ Ảnh)"}
                               </button>
-                              <button
-                                onClick={() =>
-                                  c.status === "NEGOTIATING_CANCEL"
-                                    ? setChatContract(c)
-                                    : handleStartNegotiateCancel(c)
-                                }
-                                className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100"
-                              >
-                                {c.status === "NEGOTIATING_CANCEL"
-                                  ? "Mở chat thương lượng"
-                                  : "Thương lượng hủy (Nhắn Tài xế)"}
-                              </button>
+                              {c.status !== "NEGOTIATING_CANCEL" && (
+                                <button
+                                  onClick={() => handleStartNegotiateCancel(c)}
+                                  className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100"
+                                >
+                                  Thương lượng hủy cuốc
+                                </button>
+                              )}
                               <button
                                 onClick={() => handleImmediateCancel(c)}
                                 className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"

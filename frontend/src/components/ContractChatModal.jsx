@@ -23,6 +23,10 @@ export default function ContractChatModal({
 
   useEffect(() => {
     loadMessages();
+    const timer = setInterval(() => {
+      loadMessages().catch(() => {});
+    }, 3000);
+    return () => clearInterval(timer);
   }, [contract.id]);
 
   useEffect(() => {

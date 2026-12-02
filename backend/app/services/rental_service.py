@@ -314,7 +314,13 @@ class RentalService:
         contract = self.contract_dal.get_detailed(contract_id)
         if not contract:
             raise HTTPException(status_code=404, detail="Không tìm thấy hợp đồng.")
-        if contract.status not in (ContractStatus.PENDING_HANDOVER, ContractStatus.NEGOTIATING_CANCEL):
+        is_unstarted_active = (
+            contract.status == ContractStatus.ACTIVE and contract.actual_handover_at is None
+        )
+        if contract.status not in (
+            ContractStatus.PENDING_HANDOVER,
+            ContractStatus.NEGOTIATING_CANCEL,
+        ) and not is_unstarted_active:
             raise HTTPException(status_code=400, detail="Hợp đồng không ở trạng thái chờ nhận xe.")
 
         role = payload.actor_role.upper()
@@ -346,29 +352,25 @@ class RentalService:
             # Khi 2 bên cùng xác nhận tại chỗ (hoặc Admin chốt) -> bắt đầu chạy đồng hồ & State Machine RENTED
             if contract.customer_handover_confirmed and contract.owner_handover_confirmed:
                 vehicle = contract.vehicle
-                try:
+                prev_status = vehicle.status
+                if vehicle.status == VehicleStatus.AVAILABLE:
                     next_status = VehicleStateMachine.transition(
                         vehicle.status, VehicleTrigger.START_RENTAL
                     )
-                except InvalidStateTransitionError as exc:
-                    raise HTTPException(status_code=400, detail=str(exc))
-
+                    vehicle.status = next_status
+                    self.vehicle_dal.add_state_log(
+                        VehicleStateLog(
+                            vehicle_id=vehicle.id,
+                            from_status=prev_status,
+                            to_status=next_status,
+                            trigger=VehicleTrigger.START_RENTAL.value,
+                            note=f"2 bên xác nhận nhận xe tại chỗ — HĐ {contract.contract_code}",
+                        )
+                    )
                 contract.status = ContractStatus.ACTIVE
                 contract.actual_handover_at = datetime.now()
-                prev_status = vehicle.status
-                vehicle.status = next_status
                 vehicle.current_odometer = contract.handover_odometer
                 self.vehicle_dal.update(vehicle)
-
-                self.vehicle_dal.add_state_log(
-                    VehicleStateLog(
-                        vehicle_id=vehicle.id,
-                        from_status=prev_status,
-                        to_status=next_status,
-                        trigger=VehicleTrigger.START_RENTAL.value,
-                        note=f"2 bên xác nhận nhận xe tại chỗ — HĐ {contract.contract_code}",
-                    )
-                )
 
             self.contract_dal.update(contract)
         return self.contract_dal.get_detailed(contract.id)
@@ -377,7 +379,13 @@ class RentalService:
         contract = self.contract_dal.get_detailed(contract_id)
         if not contract:
             raise HTTPException(status_code=404, detail="Không tìm thấy hợp đồng.")
-        if contract.status not in (ContractStatus.PENDING_HANDOVER, ContractStatus.NEGOTIATING_CANCEL):
+        is_unstarted_active = (
+            contract.status == ContractStatus.ACTIVE and contract.actual_handover_at is None
+        )
+        if contract.status not in (
+            ContractStatus.PENDING_HANDOVER,
+            ContractStatus.NEGOTIATING_CANCEL,
+        ) and not is_unstarted_active:
             raise HTTPException(
                 status_code=400,
                 detail="Xe đã bàn giao và đang chạy, không thể hủy cuốc. Vui lòng thực hiện quy trình Trả xe & Quyết toán.",
@@ -391,6 +399,9 @@ class RentalService:
                 contract.cancel_reason = payload.reason
                 contract.refund_amount = 0.0  # Hủy ngay mất 100% cọc
                 contract.cancelled_at = datetime.now()
+                if contract.vehicle and contract.vehicle.status == VehicleStatus.RENTED:
+                    contract.vehicle.status = VehicleStatus.AVAILABLE
+                    self.vehicle_dal.update(contract.vehicle)
                 self.contract_dal.update(contract)
                 self.contract_dal.notify_first_waitlist(contract.vehicle_id)
             elif mode == "NEGOTIATE":
@@ -424,6 +435,9 @@ class RentalService:
                 contract.status = ContractStatus.CANCELLED
                 contract.refund_amount = min(contract.deposit_amount, payload.refund_amount)
                 contract.cancelled_at = datetime.now()
+                if contract.vehicle and contract.vehicle.status == VehicleStatus.RENTED:
+                    contract.vehicle.status = VehicleStatus.AVAILABLE
+                    self.vehicle_dal.update(contract.vehicle)
                 self.contract_dal.notify_first_waitlist(contract.vehicle_id)
                 msg_text = (
                     f"[Đã đồng ý hủy cuốc] Mức hoàn cọc chốt: {int(contract.refund_amount):,}đ. "

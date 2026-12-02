@@ -13,7 +13,7 @@ function formatDuration(ms) {
     : `${pad(hours)}:${pad(mins)}:${pad(secs)}`;
 }
 
-export default function LiveRentalTimer({ handoverAt, expectedEndAt }) {
+export default function LiveRentalTimer({ handoverAt, fallbackStartAt, expectedEndAt }) {
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -21,9 +21,10 @@ export default function LiveRentalTimer({ handoverAt, expectedEndAt }) {
     return () => clearInterval(id);
   }, []);
 
-  if (!handoverAt) return null;
+  const effectiveStart = handoverAt || fallbackStartAt;
+  if (!effectiveStart) return null;
 
-  const startMs = new Date(handoverAt).getTime();
+  const startMs = new Date(effectiveStart).getTime();
   const elapsedMs = Math.max(0, now - startMs);
   const endMs = expectedEndAt ? new Date(expectedEndAt).getTime() : null;
   const isOverdue = endMs !== null && now > endMs;
