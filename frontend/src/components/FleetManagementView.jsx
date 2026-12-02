@@ -240,25 +240,22 @@ export default function FleetManagementView({
 
           <button
             onClick={() => setFilterType("")}
-            className={`whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-semibold ${
-              filterType === "" ? "bg-[#00236f] text-white" : "bg-slate-100 text-slate-700"
-            }`}
+            className={`whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-semibold ${filterType === "" ? "bg-[#00236f] text-white" : "bg-slate-100 text-slate-700"
+              }`}
           >
             Tất cả ({vehicles.length})
           </button>
           <button
             onClick={() => setFilterType("SELF_DRIVE")}
-            className={`whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-semibold ${
-              filterType === "SELF_DRIVE" ? "bg-[#00236f] text-white" : "bg-slate-100 text-slate-700"
-            }`}
+            className={`whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-semibold ${filterType === "SELF_DRIVE" ? "bg-[#00236f] text-white" : "bg-slate-100 text-slate-700"
+              }`}
           >
             Tự lái ({selfDriveCount})
           </button>
           <button
             onClick={() => setFilterType("WITH_DRIVER")}
-            className={`whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-semibold ${
-              filterType === "WITH_DRIVER" ? "bg-[#00236f] text-white" : "bg-slate-100 text-slate-700"
-            }`}
+            className={`whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-semibold ${filterType === "WITH_DRIVER" ? "bg-[#00236f] text-white" : "bg-slate-100 text-slate-700"
+              }`}
           >
             Có tài xế ({withDriverCount})
           </button>
@@ -290,17 +287,15 @@ export default function FleetManagementView({
         <div className="inline-flex rounded-xl bg-slate-100 p-1 text-xs font-semibold">
           <button
             onClick={() => setViewMode("TABLE")}
-            className={`flex items-center gap-1 whitespace-nowrap rounded-lg px-3 py-1.5 ${
-              viewMode === "TABLE" ? "bg-white text-[#00236f] shadow-xs" : "text-slate-600"
-            }`}
+            className={`flex items-center gap-1 whitespace-nowrap rounded-lg px-3 py-1.5 ${viewMode === "TABLE" ? "bg-white text-[#00236f] shadow-xs" : "text-slate-600"
+              }`}
           >
             <List className="h-3.5 w-3.5" /> Bảng quản lý
           </button>
           <button
             onClick={() => setViewMode("GRID")}
-            className={`flex items-center gap-1 whitespace-nowrap rounded-lg px-3 py-1.5 ${
-              viewMode === "GRID" ? "bg-white text-[#00236f] shadow-xs" : "text-slate-600"
-            }`}
+            className={`flex items-center gap-1 whitespace-nowrap rounded-lg px-3 py-1.5 ${viewMode === "GRID" ? "bg-white text-[#00236f] shadow-xs" : "text-slate-600"
+              }`}
           >
             <LayoutGrid className="h-3.5 w-3.5" /> Thẻ xe
           </button>

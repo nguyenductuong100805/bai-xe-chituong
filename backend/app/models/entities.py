@@ -140,7 +140,7 @@ class Vehicle(Base):
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, nullable=False)
 
-    driver: Mapped[Optional["DriverProfile"]] = relationship("DriverProfile", lazy="joined")
+    driver: Mapped[Optional["DriverProfile"]] = relationship("DriverProfile", lazy="selectin")
     contracts: Mapped[List["RentalContract"]] = relationship(back_populates="vehicle")
     state_logs: Mapped[List["VehicleStateLog"]] = relationship(
         back_populates="vehicle", order_by="desc(VehicleStateLog.created_at)"

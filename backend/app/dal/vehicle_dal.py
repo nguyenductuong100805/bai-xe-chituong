@@ -2,7 +2,7 @@ from datetime import date, timedelta
 from typing import Dict, List, Optional
 
 from sqlalchemy import and_, func, or_, select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, lazyload, selectinload
 
 from app.dal.base_dal import BaseDAL
 from app.models.entities import (
@@ -28,10 +28,15 @@ class VehicleDAL(BaseDAL[Vehicle]):
         super().__init__(Vehicle, db)
 
     def get_for_update(self, vehicle_id: int) -> Optional[Vehicle]:
-        stmt = select(Vehicle).where(Vehicle.id == vehicle_id)
+        stmt = (
+            select(Vehicle)
+            .options(lazyload(Vehicle.driver))
+            .where(Vehicle.id == vehicle_id)
+            .execution_options(populate_existing=True)
+        )
         bind = self.db.get_bind()
         if bind is not None and bind.dialect.name != "sqlite":
-            stmt = stmt.with_for_update()
+            stmt = stmt.with_for_update(of=Vehicle)
         return self.db.execute(stmt).scalar_one_or_none()
 
     def get_by_license_plate(self, license_plate: str) -> Optional[Vehicle]:

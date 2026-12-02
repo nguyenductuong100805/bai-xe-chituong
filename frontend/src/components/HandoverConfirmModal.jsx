@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Camera, CheckCircle2, Trash2, Upload, X } from "lucide-react";
 import { api } from "../api/client";
+import { formatVehicleName } from "../utils/format";
 
 export default function HandoverConfirmModal({
   contract,
@@ -66,7 +67,7 @@ export default function HandoverConfirmModal({
               Xác nhận Nhận xe Tại chỗ ({isSelfDrive ? "Tự lái" : "Có tài xế"})
             </h3>
             <p className="text-xs text-slate-500">
-              HĐ {contract.contract_code} &bull; {contract.vehicle?.brand} {contract.vehicle?.model} ({contract.vehicle?.license_plate})
+              {contract.contract_code} &bull; {formatVehicleName(contract.vehicle?.brand, contract.vehicle?.model)} ({contract.vehicle?.license_plate})
             </p>
           </div>
           <button onClick={onClose} className="rounded-lg p-1 text-slate-400 hover:bg-slate-100">

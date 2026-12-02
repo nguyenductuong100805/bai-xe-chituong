@@ -944,3 +944,21 @@ def test_durable_kyc_upload_and_cross_table_avatar_sync(phase3_db):
         drv_msgs = get_user_thread_for_admin(target_user_id=drv_auth.user_id, principal=p_admin, db=db)
         assert len(drv_msgs) == 1
         assert get_direct_unread_count(principal=p_admin, db=db)["unread_count"] == 0
+
+        # 4. Kiểm tra câu lệnh khóa dòng SELECT ... FOR UPDATE trên PostgreSQL không bao giờ sinh LEFT OUTER JOIN
+        # (Chống triệt để lỗi psycopg2 FeatureNotSupported khi xác nhận bàn giao xe 2 bên trên Supabase)
+        from sqlalchemy import select
+        from sqlalchemy.dialects import postgresql
+        from sqlalchemy.orm import lazyload
+        from app.models.entities import Vehicle
+
+        pg_lock_stmt = (
+            select(Vehicle)
+            .options(lazyload(Vehicle.driver))
+            .where(Vehicle.id == car.id)
+            .with_for_update(of=Vehicle)
+        )
+        compiled_pg_sql = str(pg_lock_stmt.compile(dialect=postgresql.dialect()))
+        assert "FOR UPDATE OF vehicles" in compiled_pg_sql
+        assert "LEFT OUTER JOIN" not in compiled_pg_sql
+        assert "JOIN" not in compiled_pg_sql

@@ -858,6 +858,9 @@ class RentalService:
         if not contract:
             raise HTTPException(status_code=404, detail="Không tìm thấy hợp đồng.")
 
+        if contract.status == ContractStatus.ACTIVE:
+            return contract
+
         if not BookingStateMachine.can_transition(contract.status, BookingTrigger.START_TRIP):
             cur_vi = CONTRACT_STATUS_VI.get(contract.status.value, "hiện tại")
             raise HTTPException(
