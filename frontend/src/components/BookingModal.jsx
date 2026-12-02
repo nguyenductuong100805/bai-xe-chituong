@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { Car, FileText, QrCode, ShieldCheck, Tag, Truck, Upload, User, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Car, Clock, FileText, QrCode, ShieldCheck, Tag, Truck, Upload, User, X, Zap } from "lucide-react";
 import { api } from "../api/client";
 import { formatVND } from "../utils/format";
 
@@ -12,9 +12,15 @@ export default function BookingModal({
   onSuccess,
 }) {
   const todayStr = initialDate || new Date().toISOString().slice(0, 10);
+  const isInstantBook = vehicle.instant_book !== false;
+
   const [promos, setPromos] = useState([]);
   const [driverPayment, setDriverPayment] = useState(null);
   const [uploadingProof, setUploadingProof] = useState(false);
+  const [quote, setQuote] = useState(null);
+  const [quoteError, setQuoteError] = useState("");
+  const [loadingQuote, setLoadingQuote] = useState(false);
+
   const [form, setForm] = useState({
     customer_name: defaultCustomer?.full_name || "",
     customer_phone: defaultCustomer?.phone || "",
@@ -31,7 +37,6 @@ export default function BookingModal({
     delivery_distance_km: 0,
     promo_code: "",
     collateral_type: vehicle.no_collateral ? "NONE" : "MONEY",
-    deposit_amount: vehicle.no_collateral ? 0 : 3000000,
     deposit_proof_image_url: "",
     handover_odometer: vehicle.current_odometer,
     handover_fuel_percent: 100,
@@ -44,6 +49,54 @@ export default function BookingModal({
     api.getPromos().then(setPromos).catch(() => {});
     api.getVehiclePaymentInfo(vehicle.id).then(setDriverPayment).catch(() => {});
   }, [vehicle.id]);
+
+  // Gọi bộ tính giá thống nhất trên Backend (POST /api/contracts/quote)
+  useEffect(() => {
+    let active = true;
+    const timer = setTimeout(async () => {
+      setLoadingQuote(true);
+      try {
+        const res = await api.getQuote({
+          vehicle_id: vehicle.id,
+          rental_type: form.rental_type,
+          pricing_mode: form.pricing_mode,
+          start_date: form.start_date,
+          expected_end_date: form.expected_end_date,
+          start_time: form.start_time,
+          end_time: form.end_time,
+          include_insurance: form.include_insurance,
+          delivery_distance_km: Number(form.delivery_distance_km) || 0,
+          promo_code: form.promo_code.trim() || null,
+        });
+        if (active) {
+          setQuote(res);
+          setQuoteError("");
+        }
+      } catch (err) {
+        if (active) {
+          setQuoteError(err.message);
+        }
+      } finally {
+        if (active) setLoadingQuote(false);
+      }
+    }, 220);
+
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [
+    vehicle.id,
+    form.rental_type,
+    form.pricing_mode,
+    form.start_date,
+    form.expected_end_date,
+    form.start_time,
+    form.end_time,
+    form.include_insurance,
+    form.delivery_distance_km,
+    form.promo_code,
+  ]);
 
   const handleUploadDepositProof = async (file) => {
     if (!file) return;
@@ -59,62 +112,22 @@ export default function BookingModal({
     }
   };
 
-  const estimate = useMemo(() => {
-    const s = new Date(form.start_date);
-    const e = new Date(form.expected_end_date);
-    const days = Math.max(1, Math.floor((e - s) / 86400000) + 1);
-    const base =
-      form.pricing_mode === "MONTHLY"
-        ? vehicle.monthly_rate * Math.max(1, Math.ceil(days / 30))
-        : vehicle.daily_rate * days;
-    const driver =
-      form.rental_type === "WITH_DRIVER"
-        ? (vehicle.driver_daily_fee || 500000) * days
-        : 0;
-    const insurance = form.include_insurance ? (vehicle.insurance_daily_fee || 95000) * days : 0;
-
-    const dist = Number(form.delivery_distance_km) || 0;
-    const delivery =
-      vehicle.delivery_available && dist > (vehicle.delivery_free_km || 5)
-        ? (dist - (vehicle.delivery_free_km || 5)) * (vehicle.delivery_fee_per_km || 15000)
-        : 0;
-
-    const subtotal = base + driver + insurance + delivery;
-    const matchedPromo = promos.find(
-      (p) => p.code.toUpperCase() === form.promo_code.trim().toUpperCase()
-    );
-    let discount = 0;
-    if (matchedPromo) {
-      discount = subtotal * (matchedPromo.discount_percent / 100);
-      if (matchedPromo.max_discount_amount > 0) {
-        discount = Math.min(discount, matchedPromo.max_discount_amount);
-      }
-    }
-
-    return {
-      days,
-      base,
-      driver,
-      insurance,
-      delivery,
-      discount,
-      total: Math.max(0, subtotal - discount),
-    };
-  }, [form, vehicle, promos]);
-
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError("");
+    if (form.customer_phone.trim().length < 8) {
+      setError("Vui lòng nhập số điện thoại hợp lệ (tối thiểu 8 ký tự).");
+      return;
+    }
     setSubmitting(true);
-    const computedDeposit = isCustomerMode
-      ? Math.round(estimate.total * 0.3)
-      : Number(form.deposit_amount);
     try {
       await api.createContract({
         vehicle_id: vehicle.id,
         ...form,
-        delivery_distance_km: Number(form.delivery_distance_km),
-        deposit_amount: computedDeposit,
+        promo_code: form.promo_code.trim() || null,
+        delivery_distance_km: Number(form.delivery_distance_km) || 0,
+        deposit_amount: quote?.deposit_amount || 0,
+        auto_handover: !isCustomerMode,
         handover_odometer: isCustomerMode
           ? vehicle.current_odometer
           : Number(form.handover_odometer),
@@ -140,9 +153,30 @@ export default function BookingModal({
               <FileText className="h-5 w-5" />
             </div>
             <div>
-              <h3 className="text-lg font-bold text-slate-900">
-                {isCustomerMode ? "Đặt Xe & Xác Nhận Thuê" : "Lập Hợp Đồng & Giao Xe"}
-              </h3>
+              <div className="flex items-center gap-2">
+                <h3 className="text-lg font-bold text-slate-900">
+                  {isCustomerMode ? "Đặt Xe & Báo Giá Tự Động" : "Lập Hợp Đồng & Giao Xe Tại Bãi"}
+                </h3>
+                {isCustomerMode && (
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                      isInstantBook
+                        ? "bg-emerald-100 text-emerald-800"
+                        : "bg-purple-100 text-purple-800"
+                    }`}
+                  >
+                    {isInstantBook ? (
+                      <>
+                        <Zap className="h-3 w-3" /> Đặt xe nhanh
+                      </>
+                    ) : (
+                      <>
+                        <Clock className="h-3 w-3" /> Chờ chủ xe duyệt
+                      </>
+                    )}
+                  </span>
+                )}
+              </div>
               <p className="text-xs text-slate-500">
                 {vehicle.brand} {vehicle.model} — {vehicle.license_plate} ({vehicle.location_district})
               </p>
@@ -154,9 +188,9 @@ export default function BookingModal({
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-5 p-6">
-          {error && (
+          {(error || quoteError) && (
             <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-              {error}
+              {error || quoteError}
             </div>
           )}
 
@@ -199,7 +233,7 @@ export default function BookingModal({
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-500">Số GPLX (nếu tự lái)</label>
                 <input
-                  placeholder="Số Giấy phép lái xe B1/B2"
+                  placeholder="Số Giấy phép lái xe"
                   className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
                   value={form.customer_driver_license}
                   onChange={(e) => setForm({ ...form, customer_driver_license: e.target.value })}
@@ -232,7 +266,7 @@ export default function BookingModal({
                   value={form.pricing_mode}
                   onChange={(e) => setForm({ ...form, pricing_mode: e.target.value })}
                 >
-                  <option value="DAILY">Theo ngày ({formatVND(vehicle.daily_rate)}/ngày)</option>
+                  <option value="DAILY">Theo ngày ({formatVND(vehicle.daily_rate)}/ngày thường)</option>
                   <option value="MONTHLY">Theo tháng ({formatVND(vehicle.monthly_rate)}/tháng)</option>
                 </select>
               </div>
@@ -277,7 +311,7 @@ export default function BookingModal({
             </div>
           </div>
 
-          {/* Giao xe tận nơi & Bảo hiểm & Thế chấp (Mioto) */}
+          {/* Giao xe tận nơi & Bảo hiểm & Thế chấp */}
           <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
             <label className="flex cursor-pointer items-center gap-2 text-sm font-medium text-slate-800">
               <input
@@ -294,7 +328,7 @@ export default function BookingModal({
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                 <div className="sm:col-span-2">
                   <label className="mb-1 flex items-center gap-1 text-xs font-medium text-slate-500">
-                    <Truck className="h-3.5 w-3.5" /> Địa chỉ giao xe tận nơi (để trống nếu nhận tại bãi)
+                    <Truck className="h-3.5 w-3.5" /> Địa chỉ giao xe tận nơi (miễn phí {vehicle.delivery_free_km}km đầu)
                   </label>
                   <input
                     placeholder="VD: Sân bay Tân Sơn Nhất, Quận Tân Bình"
@@ -304,9 +338,7 @@ export default function BookingModal({
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-500">
-                    Khoảng cách (km)
-                  </label>
+                  <label className="mb-1 block text-xs font-medium text-slate-500">Khoảng cách (km)</label>
                   <input
                     type="number"
                     min="0"
@@ -318,46 +350,25 @@ export default function BookingModal({
               </div>
             )}
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-500">Thế chấp</label>
+                <label className="mb-1 block text-xs font-medium text-slate-500">Thế chấp khi nhận xe</label>
                 <select
                   className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
                   value={form.collateral_type}
                   onChange={(e) => setForm({ ...form, collateral_type: e.target.value })}
                 >
                   {vehicle.no_collateral && <option value="NONE">Miễn thế chấp</option>}
-                  <option value="MONEY">Tiền mặt (15 triệu / cọc)</option>
+                  <option value="MONEY">Tiền mặt (15 triệu)</option>
                   <option value="MOTORBIKE">Xe máy + Cà vẹt gốc</option>
                 </select>
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-500">
-                  {isCustomerMode ? "Tiền cọc giữ chỗ (30%)" : "Tiền cọc giữ chỗ"}
-                </label>
-                {isCustomerMode ? (
-                  <input
-                    readOnly
-                    className="w-full rounded-xl border border-slate-200 bg-slate-100 px-3 py-2 text-sm font-semibold text-slate-700"
-                    value={formatVND(Math.round(estimate.total * 0.3))}
-                  />
-                ) : (
-                  <input
-                    type="number"
-                    min="0"
-                    step="100000"
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
-                    value={form.deposit_amount}
-                    onChange={(e) => setForm({ ...form, deposit_amount: e.target.value })}
-                  />
-                )}
-              </div>
-              <div>
                 <label className="mb-1 flex items-center gap-1 text-xs font-medium text-slate-500">
-                  <Tag className="h-3.5 w-3.5" /> Mã giảm giá
+                  <Tag className="h-3.5 w-3.5" /> Mã khuyến mãi ({promos.map((p) => p.code).join(", ") || "MIOTO10"})
                 </label>
                 <input
-                  placeholder="MIOTO10 / VIP20"
+                  placeholder="Nhập mã giảm giá..."
                   className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm uppercase"
                   value={form.promo_code}
                   onChange={(e) => setForm({ ...form, promo_code: e.target.value })}
@@ -366,7 +377,7 @@ export default function BookingModal({
             </div>
           </div>
 
-          {/* Biên bản giao xe (chỉ hiển thị cho Admin/Nhân viên bãi xe) */}
+          {/* Biên bản giao xe (chỉ hiển thị cho Admin giao trực tiếp tại bãi) */}
           {!isCustomerMode && (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div>
@@ -403,48 +414,98 @@ export default function BookingModal({
             </div>
           )}
 
-          {/* Tạm tính */}
-          <div className="space-y-1 rounded-xl bg-slate-50 p-4 text-sm">
-            <div className="flex justify-between text-slate-600">
-              <span>Đơn giá thuê ({estimate.days} ngày):</span>
-              <span className="font-medium">{formatVND(estimate.base)}</span>
+          {/* Bảng breakdown giá trả về từ Backend */}
+          <div className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm">
+            <div className="mb-1 flex items-center justify-between text-xs font-bold uppercase tracking-wider text-slate-500">
+              <span>Chi tiết báo giá tự động (từ hệ thống)</span>
+              {loadingQuote && <span className="text-blue-600">Đang tính lại...</span>}
             </div>
-            {estimate.driver > 0 && (
-              <div className="flex justify-between text-slate-600">
-                <span>Phụ phí tài xế:</span>
-                <span className="font-medium">{formatVND(estimate.driver)}</span>
-              </div>
+
+            {quote ? (
+              <>
+                {quote.daily_items?.length > 0 && (
+                  <div className="mb-2 flex flex-wrap gap-1.5">
+                    {quote.daily_items.map((d) => (
+                      <span
+                        key={d.date}
+                        className={`rounded-md border px-2 py-0.5 text-[11px] font-medium ${
+                          d.day_type === "HOLIDAY"
+                            ? "border-rose-200 bg-rose-50 text-rose-700"
+                            : d.day_type === "WEEKEND"
+                            ? "border-amber-200 bg-amber-50 text-amber-800"
+                            : d.day_type === "CUSTOM"
+                            ? "border-indigo-200 bg-indigo-50 text-indigo-800"
+                            : "border-slate-200 bg-white text-slate-600"
+                        }`}
+                      >
+                        {d.date.slice(5)}: {formatVND(d.rate)}{" "}
+                        {d.day_type === "WEEKEND"
+                          ? "(Cuối tuần)"
+                          : d.day_type === "HOLIDAY"
+                          ? "(Lễ)"
+                          : d.day_type === "CUSTOM"
+                          ? "(Giá riêng)"
+                          : ""}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {quote.breakdown_lines.map((line) => {
+                  if (line.kind === "SUMMARY") {
+                    const isTotal = line.code === "TOTAL_AMOUNT";
+                    const isDeposit = line.code === "DEPOSIT_AMOUNT";
+                    return (
+                      <div
+                        key={line.code}
+                        className={`flex justify-between ${
+                          isTotal
+                            ? "mt-2 border-t border-slate-200 pt-2 text-base font-bold text-slate-900"
+                            : isDeposit
+                            ? "font-bold text-emerald-700"
+                            : "text-xs text-slate-600"
+                        }`}
+                      >
+                        <span>{line.label}:</span>
+                        <span>{formatVND(line.amount)}</span>
+                      </div>
+                    );
+                  }
+                  return (
+                    <div
+                      key={line.code}
+                      className={`flex justify-between ${
+                        line.kind === "DISCOUNT" ? "font-semibold text-emerald-700" : "text-slate-600"
+                      }`}
+                    >
+                      <span>{line.label}:</span>
+                      <span>
+                        {line.kind === "DISCOUNT" ? `- ${formatVND(line.amount)}` : formatVND(line.amount)}
+                      </span>
+                    </div>
+                  );
+                })}
+              </>
+            ) : (
+              <div className="text-xs text-slate-500">Đang tải bảng tạm tính...</div>
             )}
-            {estimate.insurance > 0 && (
-              <div className="flex justify-between text-slate-600">
-                <span>Bảo hiểm chuyến đi:</span>
-                <span className="font-medium">{formatVND(estimate.insurance)}</span>
-              </div>
-            )}
-            {estimate.delivery > 0 && (
-              <div className="flex justify-between text-slate-600">
-                <span>Phí giao xe tận nơi:</span>
-                <span className="font-medium">{formatVND(estimate.delivery)}</span>
-              </div>
-            )}
-            {estimate.discount > 0 && (
-              <div className="flex justify-between text-emerald-700">
-                <span>Giảm giá ({form.promo_code.toUpperCase()}):</span>
-                <span className="font-semibold">- {formatVND(estimate.discount)}</span>
-              </div>
-            )}
-            <div className="mt-2 flex justify-between border-t border-slate-200 pt-2 text-base font-bold text-emerald-700">
-              <span>Tổng cộng:</span>
-              <span>{formatVND(estimate.total)}</span>
-            </div>
           </div>
 
-          {/* Mã QR thanh toán cọc 30% của Tài xế/Chủ xe & Upload ảnh xác minh cọc */}
-          {isCustomerMode && (
+          {/* Hướng dẫn thanh toán cọc hoặc chờ duyệt */}
+          {isCustomerMode && !isInstantBook && (
+            <div className="rounded-2xl border border-purple-200 bg-purple-50/60 p-4 text-xs text-purple-900">
+              <div className="font-bold">Xe áp dụng chế độ Chủ xe duyệt yêu cầu:</div>
+              <p className="mt-1 leading-relaxed">
+                Bạn <strong>chưa cần chuyển tiền cọc ngay</strong>. Sau khi gửi yêu cầu, chủ xe có thời hạn duyệt đơn; khi chủ xe đồng ý, đơn sẽ chuyển sang trạng thái <strong>Chờ chuyển cọc</strong> để bạn thanh toán cọc giữ lịch.
+              </p>
+            </div>
+          )}
+
+          {isCustomerMode && isInstantBook && (
             <div className="space-y-3 rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4 text-xs">
               <div className="flex items-center gap-2 font-bold text-emerald-900">
                 <QrCode className="h-4 w-4 text-emerald-700" />
-                Thanh toán cọc 30% ({formatVND(Math.round(estimate.total * 0.3))}) & Ảnh xác minh
+                Thanh toán cọc giữ chỗ ({formatVND(quote?.deposit_amount || 0)}) — Có thể nộp ngay hoặc trong hạn giữ chỗ
               </div>
 
               {driverPayment && (driverPayment.bank_account_number || driverPayment.payment_qr_url) ? (
@@ -458,22 +519,27 @@ export default function BookingModal({
                   )}
                   <div className="space-y-1 text-slate-700">
                     <div>Ngân hàng: <strong>{driverPayment.bank_name || "Chưa cập nhật"}</strong></div>
-                    <div>Số tài khoản: <strong className="font-mono text-sm text-[#00236f]">{driverPayment.bank_account_number || "—"}</strong></div>
-                    <div>Chủ tài khoản: <strong>{driverPayment.bank_account_name || driverPayment.full_name}</strong></div>
-                    <div className="text-[11px] text-slate-500">
-                      Nội dung CK: DAT COC {vehicle.license_plate}
+                    <div>
+                      Số tài khoản:{" "}
+                      <strong className="font-mono text-sm text-[#00236f]">
+                        {driverPayment.bank_account_number || "—"}
+                      </strong>
                     </div>
+                    <div>
+                      Chủ tài khoản: <strong>{driverPayment.bank_account_name || driverPayment.full_name}</strong>
+                    </div>
+                    <div className="text-[11px] text-slate-500">Nội dung CK: DAT COC {vehicle.license_plate}</div>
                   </div>
                 </div>
               ) : (
                 <p className="text-slate-600">
-                  Tài xế/Chủ xe chưa cập nhật mã QR riêng — vui lòng chuyển khoản cọc theo hướng dẫn của nhà xe và tải ảnh biên lai bên dưới.
+                  Bạn có thể tải ảnh biên lai chuyển khoản cọc ngay bên dưới hoặc đặt giữ chỗ trước rồi nộp biên lai trong mục <strong>Hợp đồng của tôi</strong>.
                 </p>
               )}
 
               <div>
                 <label className="mb-1 flex items-center gap-1.5 font-semibold text-slate-700">
-                  <Upload className="h-3.5 w-3.5" /> Ảnh xác minh đã chuyển khoản cọc *
+                  <Upload className="h-3.5 w-3.5" /> Ảnh biên lai chuyển khoản cọc (Tùy chọn tải ngay hoặc tải sau)
                   {uploadingProof && <span className="text-blue-600">(Đang tải...)</span>}
                 </label>
                 <input
@@ -493,12 +559,12 @@ export default function BookingModal({
             </div>
           )}
 
-          {/* Tóm tắt Nội quy sàn cho Khách hàng */}
+          {/* Chính sách hủy tóm tắt */}
           {isCustomerMode && (
             <div className="rounded-xl border border-blue-200 bg-[#f2f3ff]/80 p-3.5 text-xs text-slate-700">
-              <div className="font-bold text-[#00236f]">Nội quy sàn Nhà Xe Chí Tường:</div>
+              <div className="font-bold text-[#00236f]">Chính sách hủy & Nội quy sàn Nhà Xe Chí Tường:</div>
               <p className="mt-1 leading-relaxed">
-                • Mang theo <strong>CCCD gốc + GPLX B1/B2</strong> khi nhận xe. • Đặt cọc giữ chỗ <strong>30%</strong> tự động. • Định mức <strong>{vehicle.daily_km_limit} km/ngày</strong> (vượt {formatVND(vehicle.extra_km_fee)}/km), quá giờ {formatVND(vehicle.late_hour_fee)}/giờ, bù xăng thiếu 150.000 ₫/10%.
+                • Hủy trong <strong>1 giờ đầu</strong> sau khi đặt: hoàn <strong>100%</strong> cọc. • Hủy trước giờ nhận xe <strong>≥ 2 ngày</strong>: hoàn <strong>70%</strong> cọc. • Hủy sát giờ (&lt; 2 ngày): mất cọc (hoặc gửi Thương lượng hủy). • Định mức <strong>{vehicle.daily_km_limit} km/ngày</strong>, vượt {formatVND(vehicle.extra_km_fee)}/km.
               </p>
             </div>
           )}
@@ -509,18 +575,22 @@ export default function BookingModal({
               onClick={onClose}
               className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50"
             >
-              Hủy
+              Đóng
             </button>
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || !!quoteError}
               className="rounded-xl bg-emerald-600 px-5 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
             >
               {submitting
                 ? "Đang xử lý..."
-                : isCustomerMode
-                ? "Xác nhận đặt xe"
-                : "Xác nhận lập hợp đồng & Giao xe"}
+                : !isCustomerMode
+                ? "Xác nhận lập hợp đồng & Giao xe"
+                : !isInstantBook
+                ? "Gửi yêu cầu thuê xe"
+                : form.deposit_proof_image_url
+                ? "Đặt xe & Gửi biên lai cọc"
+                : "Đặt giữ chỗ ngay"}
             </button>
           </div>
         </form>

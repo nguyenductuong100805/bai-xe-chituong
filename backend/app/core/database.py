@@ -3,8 +3,11 @@ import os
 from typing import Generator
 
 from sqlalchemy import create_engine, event
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 from sqlalchemy.pool import NullPool
+
+import app.core.config  # noqa: F401  (Đảm bảo nạp biến môi trường từ .env trước khi khởi tạo engine)
 
 _default_sqlite = (
     "sqlite:////tmp/car_rental.db"
@@ -18,23 +21,26 @@ if DATABASE_URL.startswith("postgres://"):
 _is_sqlite = DATABASE_URL.startswith("sqlite")
 _engine_kwargs = {"echo": False}
 if _is_sqlite:
-    _engine_kwargs["connect_args"] = {"check_same_thread": False}
+    _engine_kwargs["connect_args"] = {"check_same_thread": False, "timeout": 10}
 else:
     _engine_kwargs["pool_pre_ping"] = True
     _engine_kwargs["connect_args"] = {"connect_timeout": 8}
     if os.environ.get("VERCEL"):
         _engine_kwargs["poolclass"] = NullPool
 
-engine = create_engine(DATABASE_URL, **_engine_kwargs)
 
-
-if _is_sqlite:
-    @event.listens_for(engine, "connect")
-    def _set_sqlite_pragma(dbapi_connection, connection_record):
+@event.listens_for(Engine, "connect")
+def _set_sqlite_pragma(dbapi_connection, connection_record):
+    # Áp dụng cho mọi SQLite Engine (kể cả Engine tạo trong pytest)
+    module_name = type(dbapi_connection).__module__
+    if "sqlite" in module_name:
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.execute("PRAGMA busy_timeout=10000")
         cursor.close()
 
+
+engine = create_engine(DATABASE_URL, **_engine_kwargs)
 
 SessionLocal = sessionmaker(
     autocommit=False,
@@ -58,12 +64,23 @@ def get_db() -> Generator[Session, None, None]:
 
 
 @contextmanager
-def transaction_scope(db: Session) -> Generator[Session, None, None]:
+def transaction_scope(db: Session, immediate: bool = False) -> Generator[Session, None, None]:
     """
-    Explicit Transaction manager for DAL/Service operations.
-    Commits on success and rolls back automatically on any exception.
+    Explicit Transaction manager cho tầng Service/DAL:
+    - Commit toàn bộ khi thành công, rollback toàn bộ nếu có bất kỳ exception nào.
+    - Khi `immediate=True` trên SQLite: phát lệnh `BEGIN IMMEDIATE` để khóa ghi ngay từ bước
+      kiểm tra lịch trống (chống 2 request song song cùng lọt qua tạo đơn trùng khung giờ).
+    - Trên PostgreSQL (Supabase), kết hợp với `SELECT ... FOR UPDATE` trong DAL để khóa dòng xe.
     """
     try:
+        bind = db.get_bind()
+        if immediate and bind is not None and bind.dialect.name == "sqlite":
+            if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
+                db.rollback()
+            conn = db.connection()
+            raw_dbapi = getattr(conn.connection, "dbapi_connection", None)
+            if raw_dbapi is not None and not raw_dbapi.in_transaction:
+                conn.exec_driver_sql("BEGIN IMMEDIATE")
         yield db
         db.commit()
     except Exception:

@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import date
 
 import pytest
 from sqlalchemy import create_engine
@@ -60,6 +60,7 @@ def test_contract_handover_extra_fees_and_return_transaction(db_session):
         color="Trắng",
         rental_type=RentalType.SELF_DRIVE,
         daily_rate=1000000,
+        weekend_rate=1000000,
         monthly_rate=22000000,
         driver_daily_fee=0,
         daily_km_limit=200,
@@ -72,8 +73,9 @@ def test_contract_handover_extra_fees_and_return_transaction(db_session):
     db_session.commit()
 
     rental_service = RentalService(db_session)
-    start = date(2026, 11, 1)
-    end = date(2026, 11, 3)  # 3 ngày -> định mức 600 km
+    # 3 ngày thường (Thứ 2 -> Thứ 4): 2026-11-02 -> 2026-11-04 -> định mức 600 km
+    start = date(2026, 11, 2)
+    end = date(2026, 11, 4)
 
     contract = rental_service.create_contract_and_handover(
         ContractCreateRequest(
@@ -85,14 +87,20 @@ def test_contract_handover_extra_fees_and_return_transaction(db_session):
             pricing_mode=PricingMode.DAILY,
             start_date=start,
             expected_end_date=end,
-            deposit_amount=2000000,
+            deposit_amount=999999,  # Backend tự tính lại 30% tổng đơn, không tin số frontend
             handover_fuel_percent=100,
             auto_handover=True,
         )
     )
 
+    # 3 ngày * 1tr = 3.000.000 + bảo hiểm 285.000 + phí sàn 5% (150.000) = 3.435.000; cọc 30% = 1.030.500
     assert contract.status == ContractStatus.ACTIVE
     assert contract.base_rental_fee == 3000000
+    assert contract.platform_service_fee == 150000
+    assert contract.insurance_fee == 285000
+    assert contract.total_amount == 3435000
+    assert contract.deposit_amount == 1030500
+
     db_session.refresh(vehicle)
     assert vehicle.status == VehicleStatus.RENTED
 
@@ -102,7 +110,7 @@ def test_contract_handover_extra_fees_and_return_transaction(db_session):
             vehicle.id, MaintenanceRequest(description="Thay nhớt", estimated_cost=500000)
         )
 
-    # Trả xe: chạy 700km (vượt 100km = 500k), trễ 2 giờ (200k), thiếu 20% xăng (300k), hư hỏng 0đ
+    # Trả xe: chạy 700km (vượt 100km = 500k), trễ 2 giờ (200k), thiếu 20% xăng (300k), vệ sinh 100k
     completed = rental_service.return_vehicle_and_checkout(
         contract.id,
         ReturnVehicleRequest(
@@ -110,6 +118,7 @@ def test_contract_handover_extra_fees_and_return_transaction(db_session):
             return_odometer=10700,
             return_fuel_percent=80,
             late_hours=2,
+            cleaning_fee=100000,
             damage_fee=0,
             need_maintenance=False,
         ),
@@ -119,10 +128,10 @@ def test_contract_handover_extra_fees_and_return_transaction(db_session):
     assert completed.extra_km_charge == 500000
     assert completed.late_fee_charge == 200000
     assert completed.fuel_fee_charge == 300000
-    assert completed.total_extra_fee == 1000000
-    assert completed.insurance_fee == 285000
-    assert completed.total_amount == 4285000
-    assert completed.amount_due_on_return == 2285000  # 4.285tr - 2tr cọc
+    assert completed.cleaning_fee_charge == 100000
+    assert completed.total_extra_fee == 1100000
+    assert completed.total_amount == 4535000
+    assert completed.amount_due_on_return == 4535000 - 1030500
 
     db_session.refresh(vehicle)
     assert vehicle.status == VehicleStatus.AVAILABLE

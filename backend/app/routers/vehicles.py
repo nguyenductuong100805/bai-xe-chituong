@@ -5,17 +5,19 @@ from pathlib import Path
 from typing import List, Optional
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db, transaction_scope
+from app.dal.auth_dal import AuthDAL
 from app.dal.contract_dal import ContractDAL
 from app.dal.vehicle_dal import VehicleDAL
-from app.models.entities import DriverProfile, Review, VehicleWaitlist
+from app.models.entities import VehicleWaitlist
 from app.models.enums import RentalType, VehicleStatus
 from app.schemas.schemas import (
+    CarCalendarEntryOut,
+    CarCalendarEntryUpsert,
     DriverProfileOut,
     FinishMaintenanceRequest,
     MaintenanceRequest,
@@ -28,6 +30,7 @@ from app.schemas.schemas import (
     WaitlistCreate,
     WaitlistOut,
 )
+from app.services.rental_service import RentalService
 from app.services.vehicle_service import VehicleService
 
 router = APIRouter(prefix="/api/vehicles", tags=["Vehicles"])
@@ -52,7 +55,10 @@ def upload_vehicle_media(payload: MediaUploadRequest):
 
     ext = Path(payload.filename).suffix.lower() or ".bin"
     if ext not in {".jpg", ".jpeg", ".png", ".webp", ".mp4", ".webm", ".mov"}:
-        raise HTTPException(status_code=400, detail="Chỉ hỗ trợ file ảnh (jpg/png/webp) hoặc video (mp4/webm/mov).")
+        raise HTTPException(
+            status_code=400,
+            detail="Chỉ hỗ trợ file ảnh (jpg/png/webp) hoặc video (mp4/webm/mov).",
+        )
 
     file_name = f"{uuid.uuid4().hex}{ext}"
     dest = UPLOAD_DIR / file_name
@@ -71,6 +77,7 @@ def list_vehicles(
     fuel_type: Optional[str] = Query(default=None),
     no_collateral: Optional[bool] = Query(default=None),
     delivery_available: Optional[bool] = Query(default=None),
+    instant_book: Optional[bool] = Query(default=None),
     max_price: Optional[float] = Query(default=None),
     sort_by: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
@@ -85,6 +92,7 @@ def list_vehicles(
         fuel_type=fuel_type,
         no_collateral=no_collateral,
         delivery_available=delivery_available,
+        instant_book=instant_book,
         max_price=max_price,
         sort_by=sort_by,
     )
@@ -97,6 +105,7 @@ def find_available_vehicles(
     rental_type: Optional[RentalType] = Query(default=None),
     db: Session = Depends(get_db),
 ):
+    RentalService(db).expire_overdue_contracts()
     return VehicleDAL(db).find_available_in_date_range(start_date, end_date, rental_type)
 
 
@@ -116,24 +125,7 @@ def add_vehicle_review(
     payload: ReviewCreate,
     db: Session = Depends(get_db),
 ):
-    dal = VehicleDAL(db)
-    vehicle = dal.get_by_id(vehicle_id)
-    if not vehicle:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy xe.")
-    with transaction_scope(db):
-        review = Review(
-            vehicle_id=vehicle_id,
-            author_name=payload.author_name,
-            rating=payload.rating,
-            comment=payload.comment,
-        )
-        dal.add_review(review)
-        avg_rating = db.execute(
-            select(func.avg(Review.rating)).where(Review.vehicle_id == vehicle_id)
-        ).scalar_one()
-        vehicle.rating = round(float(avg_rating or 5.0), 1)
-        dal.update(vehicle)
-        return review
+    return VehicleService(db).add_review(vehicle_id, payload)
 
 
 @router.post("/{vehicle_id}/maintenance", response_model=VehicleOut)
@@ -159,16 +151,49 @@ def get_vehicle_payment_info(vehicle_id: int, db: Session = Depends(get_db)):
     vehicle = VehicleDAL(db).get_by_id(vehicle_id)
     if not vehicle or not vehicle.driver_id:
         return None
-    return db.get(DriverProfile, vehicle.driver_id)
+    return AuthDAL(db).get_driver_by_id(vehicle.driver_id)
+
+
+@router.get("/{vehicle_id}/calendar", response_model=List[CarCalendarEntryOut])
+def list_vehicle_calendar(
+    vehicle_id: int,
+    start_date: date = Query(...),
+    end_date: date = Query(...),
+    db: Session = Depends(get_db),
+):
+    cal_map = VehicleDAL(db).get_calendar_map(vehicle_id, start_date, end_date)
+    return [cal_map[k] for k in sorted(cal_map.keys())]
+
+
+@router.put("/{vehicle_id}/calendar", response_model=CarCalendarEntryOut)
+def upsert_vehicle_calendar_entry(
+    vehicle_id: int,
+    payload: CarCalendarEntryUpsert,
+    db: Session = Depends(get_db),
+):
+    dal = VehicleDAL(db)
+    if not dal.get_by_id(vehicle_id):
+        raise HTTPException(status_code=404, detail="Không tìm thấy xe.")
+    with transaction_scope(db):
+        return dal.upsert_calendar_entry(
+            vehicle_id=vehicle_id,
+            calendar_date=payload.calendar_date,
+            is_blocked=payload.is_blocked,
+            custom_daily_rate=payload.custom_daily_rate,
+            note=payload.note,
+        )
 
 
 @router.get("/{vehicle_id}/schedule", response_model=List[VehicleScheduleSlotOut])
 def get_vehicle_schedule(vehicle_id: int, db: Session = Depends(get_db)):
+    RentalService(db).expire_overdue_contracts()
     contracts = ContractDAL(db).get_live_schedule_for_vehicle(vehicle_id)
     result = []
     for c in contracts:
         s_dt = c.start_datetime or datetime.combine(c.start_date, datetime.min.time())
-        e_dt = c.expected_end_datetime or datetime.combine(c.expected_end_date, datetime.max.time().replace(microsecond=0))
+        e_dt = c.expected_end_datetime or datetime.combine(
+            c.expected_end_date, datetime.max.time().replace(microsecond=0)
+        )
         result.append(
             VehicleScheduleSlotOut(
                 contract_id=c.id,

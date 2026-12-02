@@ -32,10 +32,19 @@ export default function CalendarBoard({ vehicles, contracts, onQuickBook, onSele
   }, [currentMonth]);
 
   const findContractForVehicleOnDate = (vehicleId, dateStr) => {
+    const calendarStatuses = [
+      "AWAITING_DEPOSIT",
+      "DEPOSIT_SUBMITTED",
+      "CONFIRMED",
+      "PENDING_HANDOVER",
+      "NEGOTIATING_CANCEL",
+      "ACTIVE",
+      "COMPLETED",
+    ];
     return contracts.find(
       (c) =>
         c.vehicle_id === vehicleId &&
-        c.status !== "CANCELLED" &&
+        calendarStatuses.includes(c.status) &&
         c.start_date <= dateStr &&
         c.expected_end_date >= dateStr
     );

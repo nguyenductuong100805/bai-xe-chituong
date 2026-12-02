@@ -1,15 +1,16 @@
 from enum import Enum
-from typing import Dict, Tuple
+from typing import Dict, Optional, Tuple
 
+from app.models.entities import Vehicle, VehicleStateLog
 from app.models.enums import VehicleStatus
 
 
 class VehicleTrigger(str, Enum):
-    START_RENTAL = "START_RENTAL"                     # Rảnh -> Đang thuê
-    SEND_TO_MAINTENANCE = "SEND_TO_MAINTENANCE"       # Rảnh -> Bảo trì
-    RETURN_GOOD = "RETURN_GOOD"                       # Đang thuê -> Rảnh
-    RETURN_NEED_MAINTENANCE = "RETURN_NEED_MAINTENANCE"  # Đang thuê -> Bảo trì
-    FINISH_MAINTENANCE = "FINISH_MAINTENANCE"         # Bảo trì -> Rảnh
+    START_RENTAL = "START_RENTAL"                         # Rảnh -> Đang thuê
+    SEND_TO_MAINTENANCE = "SEND_TO_MAINTENANCE"           # Rảnh -> Bảo trì
+    RETURN_GOOD = "RETURN_GOOD"                           # Đang thuê -> Rảnh
+    RETURN_NEED_MAINTENANCE = "RETURN_NEED_MAINTENANCE"   # Đang thuê -> Bảo trì
+    FINISH_MAINTENANCE = "FINISH_MAINTENANCE"             # Bảo trì -> Rảnh
 
 
 class InvalidStateTransitionError(ValueError):
@@ -19,7 +20,7 @@ class InvalidStateTransitionError(ValueError):
         allowed = VehicleStateMachine.get_allowed_triggers(current_state)
         allowed_str = ", ".join(t.value for t in allowed) if allowed else "Không có"
         super().__init__(
-            f"Chuyển trạng thái không hợp lệ: Xe đang ở trạng thái '{current_state.value}', "
+            f"Chuyển trạng thái xe không hợp lệ: Xe đang ở trạng thái '{current_state.value}', "
             f"không thể thực hiện '{trigger.value}'. Các thao tác hợp lệ hiện tại: [{allowed_str}]."
         )
         self.current_state = current_state
@@ -28,12 +29,12 @@ class InvalidStateTransitionError(ValueError):
 
 class VehicleStateMachine:
     """
-    Finite State Machine (FSM) kiểm soát chặt chẽ vòng đời thực tế của xe:
-      - Rảnh (AVAILABLE) -> Đang thuê (RENTED) [START_RENTAL]
-      - Rảnh (AVAILABLE) -> Bảo trì (MAINTENANCE) [SEND_TO_MAINTENANCE]
-      - Đang thuê (RENTED) -> Rảnh (AVAILABLE) [RETURN_GOOD]
-      - Đang thuê (RENTED) -> Bảo trì (MAINTENANCE) [RETURN_NEED_MAINTENANCE]
-      - Bảo trì (MAINTENANCE) -> Rảnh (AVAILABLE) [FINISH_MAINTENANCE]
+    Finite State Machine (FSM) kiểm soát chặt chẽ vòng đời vận hành của xe:
+      - AVAILABLE -> RENTED [START_RENTAL]
+      - AVAILABLE -> MAINTENANCE [SEND_TO_MAINTENANCE]
+      - RENTED -> AVAILABLE [RETURN_GOOD]
+      - RENTED -> MAINTENANCE [RETURN_NEED_MAINTENANCE]
+      - MAINTENANCE -> AVAILABLE [FINISH_MAINTENANCE]
     """
 
     TRANSITIONS: Dict[Tuple[VehicleStatus, VehicleTrigger], VehicleStatus] = {
@@ -62,3 +63,22 @@ class VehicleStateMachine:
         if key not in cls.TRANSITIONS:
             raise InvalidStateTransitionError(current_state, trigger)
         return cls.TRANSITIONS[key]
+
+    @classmethod
+    def apply_transition(
+        cls,
+        vehicle: Vehicle,
+        trigger: VehicleTrigger,
+        note: Optional[str] = None,
+    ) -> VehicleStateLog:
+        """Đổi trạng thái xe qua FSM và trả về bản ghi log chuyển đổi tương ứng."""
+        prev_status = vehicle.status
+        next_status = cls.transition(prev_status, trigger)
+        vehicle.status = next_status
+        return VehicleStateLog(
+            vehicle_id=vehicle.id,
+            from_status=prev_status,
+            to_status=next_status,
+            trigger=trigger.value,
+            note=note,
+        )

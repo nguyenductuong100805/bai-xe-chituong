@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { CheckCircle2, Clock, FileText, Fuel, Gauge, MessageSquare, Plus } from "lucide-react";
-import { RENTAL_TYPE_LABEL, formatDate, formatVND } from "../utils/format";
+import { api } from "../api/client";
+import { CONTRACT_STATUS_META, RENTAL_TYPE_LABEL, formatDate, formatDateTime, formatVND } from "../utils/format";
 import ContractChatModal from "./ContractChatModal";
 import HandoverConfirmModal from "./HandoverConfirmModal";
 import LiveRentalTimer from "./LiveRentalTimer";
@@ -37,19 +38,43 @@ export default function ContractsWorkspaceView({
   const selfDriveCount = contracts.filter((c) => c.rental_type === "SELF_DRIVE").length;
   const withDriverCount = contracts.filter((c) => c.rental_type === "WITH_DRIVER").length;
 
+  const handleAdminApprove = async (c) => {
+    try {
+      await api.approveBooking(c.id, {
+        actor_role: "ADMIN",
+        actor_name: "Admin Nhà Xe Chí Tường",
+      });
+      onRefresh?.();
+    } catch (err) {
+      window.alert(err.message);
+    }
+  };
+
+  const handleAdminConfirmDeposit = async (c) => {
+    try {
+      await api.confirmDeposit(c.id, {
+        actor_role: "ADMIN",
+        actor_name: "Admin Nhà Xe Chí Tường",
+      });
+      onRefresh?.();
+    } catch (err) {
+      window.alert(err.message);
+    }
+  };
+
   return (
     <div className="space-y-5">
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-            Hệ thống quản trị hợp đồng điện tử & Giao nhận
+            Hệ thống quản trị hợp đồng điện tử & State Machine
           </p>
           <h2 className="mt-1 text-2xl font-bold tracking-tight text-[#131b2e]">
             Quản lý Đơn đặt & Hợp đồng thuê xe
           </h2>
           <p className="text-sm text-[#444651]">
-            Tối ưu hóa quy trình lập hợp đồng, kiểm tra biên bản bàn giao kỹ thuật số và chốt phí phát sinh.
+            Kiểm soát toàn bộ vòng đời đơn: Duyệt yêu cầu, Xác nhận cọc, Bàn giao 2 bên, Đang chạy & Quyết toán trả xe.
           </p>
         </div>
         <button
@@ -67,11 +92,11 @@ export default function ContractsWorkspaceView({
           <div className="mt-1 text-2xl font-extrabold text-[#131b2e]">{contracts.length}</div>
         </div>
         <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs">
-          <div className="text-xs font-semibold text-slate-500">Đang thực hiện</div>
+          <div className="text-xs font-semibold text-slate-500">Đang thực hiện (ACTIVE)</div>
           <div className="mt-1 text-2xl font-extrabold text-[#00236f]">{activeCount}</div>
         </div>
         <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs">
-          <div className="text-xs font-semibold text-slate-500">Đã hoàn tất</div>
+          <div className="text-xs font-semibold text-slate-500">Đã hoàn tất (COMPLETED)</div>
           <div className="mt-1 text-2xl font-extrabold text-emerald-700">{completedCount}</div>
         </div>
         <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs">
@@ -119,8 +144,16 @@ export default function ContractsWorkspaceView({
           onChange={(e) => setFilterStatus(e.target.value)}
         >
           <option value="">Tất cả trạng thái</option>
-          <option value="ACTIVE">Đang thuê</option>
+          <option value="REQUESTED">Chờ chủ xe duyệt</option>
+          <option value="AWAITING_DEPOSIT">Chờ chuyển cọc</option>
+          <option value="DEPOSIT_SUBMITTED">Chờ đối soát cọc</option>
+          <option value="CONFIRMED">Đã giữ lịch • Chờ giao xe</option>
+          <option value="NEGOTIATING_CANCEL">Đang thương lượng hủy</option>
+          <option value="ACTIVE">Đang chạy</option>
           <option value="COMPLETED">Đã hoàn tất</option>
+          <option value="CANCELLED">Đã hủy</option>
+          <option value="EXPIRED">Hết hạn tự động</option>
+          <option value="REJECTED">Bị từ chối</option>
         </select>
       </div>
 
@@ -132,7 +165,7 @@ export default function ContractsWorkspaceView({
             <h3 className="flex items-center gap-2 text-sm font-bold text-[#131b2e]">
               <FileText className="h-4 w-4 text-[#00236f]" /> Danh sách Hợp đồng ({filtered.length})
             </h3>
-            <span className="text-xs text-slate-400">Chọn 1 dòng để xem biên bản</span>
+            <span className="text-xs text-slate-400">Chọn 1 dòng để xem biên bản & nhật ký trạng thái</span>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-[13px]">
@@ -149,7 +182,10 @@ export default function ContractsWorkspaceView({
               <tbody className="divide-y divide-slate-100">
                 {filtered.map((c) => {
                   const isSelected = selectedContract?.id === c.id;
-                  const isActive = c.status === "ACTIVE";
+                  const st = CONTRACT_STATUS_META[c.status] || {
+                    label: c.status,
+                    cls: "bg-slate-100 text-slate-700",
+                  };
                   return (
                     <tr
                       key={c.id}
@@ -186,15 +222,10 @@ export default function ContractsWorkspaceView({
                         )}
                       </td>
                       <td className="px-4 py-3 text-center">
-                        {isActive ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-700">
-                            <Clock className="h-3 w-3" /> Đang thuê
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
-                            <CheckCircle2 className="h-3 w-3" /> Hoàn tất
-                          </span>
-                        )}
+                        <span className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${st.cls}`}>
+                          {c.status === "ACTIVE" ? <Clock className="h-3 w-3" /> : <CheckCircle2 className="h-3 w-3" />}
+                          {st.label}
+                        </span>
                       </td>
                     </tr>
                   );
@@ -208,7 +239,7 @@ export default function ContractsWorkspaceView({
         <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs lg:col-span-4">
           {selectedContract ? (
             <div className="space-y-4">
-              <div className="flex items-start justify-between">
+              <div className="flex items-start justify-between gap-2">
                 <div>
                   <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
                     Biên bản kỹ thuật số
@@ -217,8 +248,12 @@ export default function ContractsWorkspaceView({
                     {selectedContract.contract_code}
                   </h3>
                 </div>
-                <span className="rounded-full bg-[#acedff] px-2.5 py-1 text-[11px] font-bold text-[#004e5c]">
-                  {selectedContract.status === "ACTIVE" ? "Đang vận hành" : "Đã nghiệm thu"}
+                <span
+                  className={`rounded-full border px-2.5 py-1 text-[11px] font-bold ${
+                    CONTRACT_STATUS_META[selectedContract.status]?.cls || "bg-slate-100"
+                  }`}
+                >
+                  {CONTRACT_STATUS_META[selectedContract.status]?.label || selectedContract.status}
                 </span>
               </div>
 
@@ -298,20 +333,36 @@ export default function ContractsWorkspaceView({
                     {formatVND(selectedContract.base_rental_fee + selectedContract.driver_fee)}
                   </span>
                 </div>
+                {selectedContract.duration_discount > 0 && (
+                  <div className="flex justify-between text-emerald-700">
+                    <span>Chiết khấu dài ngày:</span>
+                    <span>- {formatVND(selectedContract.duration_discount)}</span>
+                  </div>
+                )}
                 <div className="flex justify-between text-slate-600">
-                  <span>Bảo hiểm + Giao xe:</span>
+                  <span>Bảo hiểm + Giao xe + Phí sàn:</span>
                   <span className="font-semibold">
-                    {formatVND(selectedContract.insurance_fee + selectedContract.delivery_fee)}
+                    {formatVND(
+                      selectedContract.insurance_fee +
+                        selectedContract.delivery_fee +
+                        (selectedContract.platform_service_fee || 0)
+                    )}
                   </span>
                 </div>
                 {selectedContract.discount_amount > 0 && (
                   <div className="flex justify-between text-emerald-700">
-                    <span>Giảm giá ({selectedContract.promo_code}):</span>
+                    <span>Mã khuyến mãi ({selectedContract.promo_code}):</span>
                     <span>- {formatVND(selectedContract.discount_amount)}</span>
                   </div>
                 )}
                 <div className="flex justify-between text-slate-600">
-                  <span>Phí phát sinh:</span>
+                  <span>Tiền cọc giữ chỗ:</span>
+                  <span className="font-semibold text-emerald-700">
+                    {formatVND(selectedContract.deposit_amount)} ({selectedContract.deposit_confirmed ? "Đã XN ✓" : "Chưa XN"})
+                  </span>
+                </div>
+                <div className="flex justify-between text-slate-600">
+                  <span>Phí phát sinh trả xe:</span>
                   <span className="font-semibold text-rose-600">
                     {formatVND(selectedContract.total_extra_fee)}
                   </span>
@@ -321,6 +372,26 @@ export default function ContractsWorkspaceView({
                   <span>{formatVND(selectedContract.total_amount)}</span>
                 </div>
               </div>
+
+              {/* Nhật ký chuyển đổi trạng thái State Machine */}
+              {selectedContract.state_logs?.length > 0 && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs">
+                  <div className="mb-1.5 font-bold text-slate-700">
+                    Nhật ký chuyển trạng thái ({selectedContract.state_logs.length}):
+                  </div>
+                  <div className="max-h-32 space-y-1.5 overflow-y-auto">
+                    {selectedContract.state_logs.map((lg) => (
+                      <div key={lg.id} className="rounded-lg bg-white p-2 text-[11px] shadow-2xs">
+                        <div className="font-bold text-[#00236f]">
+                          {lg.from_status || "NEW"} → {lg.to_status} ({lg.actor_role})
+                        </div>
+                        {lg.reason && <div className="text-slate-600">{lg.reason}</div>}
+                        <div className="text-[10px] text-slate-400">{formatDateTime(lg.created_at)}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {selectedContract.status === "ACTIVE" && (
                 <LiveRentalTimer
@@ -333,39 +404,13 @@ export default function ContractsWorkspaceView({
               {selectedContract.deposit_proof_image_url && (
                 <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3 text-xs">
                   <div className="mb-1.5 font-bold text-emerald-900">
-                    Ảnh xác minh chuyển khoản cọc ({selectedContract.deposit_confirmed ? "Đã xác nhận ✓" : "Chờ xác nhận"}):
+                    Ảnh biên lai chuyển khoản cọc ({selectedContract.deposit_confirmed ? "Đã xác nhận ✓" : "Chờ xác nhận"}):
                   </div>
                   <img
                     src={selectedContract.deposit_proof_image_url}
                     alt="Bill cọc"
-                    className="max-h-36 w-full rounded-lg border object-contain bg-white"
+                    className="max-h-36 w-full rounded-lg border bg-white object-contain"
                   />
-                </div>
-              )}
-
-              {selectedContract.handover_photos?.length > 0 && (
-                <div className="rounded-xl border border-slate-200 p-3 text-xs">
-                  <div className="mb-1.5 font-bold text-slate-800">
-                    Ảnh xác minh lúc nhận xe ({selectedContract.handover_photos.length}):
-                  </div>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {selectedContract.handover_photos.map((u, i) => (
-                      <img key={i} src={u} alt={`Nhận ${i + 1}`} className="h-14 w-full rounded border object-cover" />
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {selectedContract.return_photos?.length > 0 && (
-                <div className="rounded-xl border border-slate-200 p-3 text-xs">
-                  <div className="mb-1.5 font-bold text-slate-800">
-                    Ảnh xác minh lúc trả xe ({selectedContract.return_photos.length}):
-                  </div>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {selectedContract.return_photos.map((u, i) => (
-                      <img key={i} src={u} alt={`Trả ${i + 1}`} className="h-14 w-full rounded border object-cover" />
-                    ))}
-                  </div>
                 </div>
               )}
 
@@ -377,13 +422,32 @@ export default function ContractsWorkspaceView({
                   <MessageSquare className="h-4 w-4 text-[#00236f]" /> Xem Chat / Phân xử tranh chấp
                 </button>
 
-                {(selectedContract.status === "PENDING_HANDOVER" ||
-                  selectedContract.status === "NEGOTIATING_CANCEL") && (
+                {selectedContract.status === "REQUESTED" && (
+                  <button
+                    onClick={() => handleAdminApprove(selectedContract)}
+                    className="w-full rounded-xl bg-purple-600 py-2.5 text-xs font-bold text-white hover:bg-purple-700"
+                  >
+                    Duyệt yêu cầu đặt xe (Chuyển chờ cọc)
+                  </button>
+                )}
+
+                {(selectedContract.status === "DEPOSIT_SUBMITTED" ||
+                  selectedContract.status === "AWAITING_DEPOSIT") && (
+                  <button
+                    onClick={() => handleAdminConfirmDeposit(selectedContract)}
+                    className="w-full rounded-xl bg-emerald-600 py-2.5 text-xs font-bold text-white hover:bg-emerald-700"
+                  >
+                    Xác nhận đã nhận cọc (Chuyển CONFIRMED)
+                  </button>
+                )}
+
+                {(selectedContract.status === "CONFIRMED" ||
+                  selectedContract.status === "PENDING_HANDOVER") && (
                   <button
                     onClick={() => setHandoverContract(selectedContract)}
                     className="w-full rounded-xl bg-amber-600 py-2.5 text-xs font-bold text-white hover:bg-amber-700"
                   >
-                    Xác nhận bàn giao xe (Admin)
+                    Xác nhận bàn giao xe (CONFIRMED → ACTIVE)
                   </button>
                 )}
 

@@ -1,25 +1,34 @@
 from datetime import date
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, Query
-from sqlalchemy import select
+from fastapi import APIRouter, Body, Depends, Query
 from sqlalchemy.orm import Session
 
-from app.core.database import get_db
+from app.core.database import get_db, transaction_scope
 from app.dal.contract_dal import ContractDAL
+from app.dal.policy_dal import PolicyDAL, PromoDAL
 from app.dal.vehicle_dal import VehicleDAL
-from app.models.entities import ContractMessage, PromoCode
 from app.models.enums import ContractStatus
 from app.schemas.schemas import (
+    BookingApprovalRequest,
+    BookingRejectionRequest,
     CancelContractRequest,
     ContractCreateRequest,
     ContractMessageCreate,
     ContractMessageOut,
     ContractOut,
+    ContractStateLogOut,
     DashboardSummary,
+    DepositConfirmRequest,
+    DepositSubmitRequest,
     ExtraFeePreview,
     HandoverConfirmRequest,
+    PolicyConfigOut,
+    PolicyConfigUpdate,
     PromoCodeOut,
+    QuoteOut,
+    QuoteRequest,
+    RefundPreviewOut,
     ResolveNegotiationRequest,
     ReturnVehicleRequest,
 )
@@ -30,16 +39,36 @@ router = APIRouter(prefix="/api/contracts", tags=["Contracts & Rentals"])
 
 @router.get("/promos", response_model=List[PromoCodeOut])
 def list_active_promos(db: Session = Depends(get_db)):
-    return list(
-        db.execute(select(PromoCode).where(PromoCode.is_active.is_(True))).scalars().all()
-    )
+    return PromoDAL(db).list_active()
+
+
+@router.get("/policies", response_model=List[PolicyConfigOut])
+def list_policies(db: Session = Depends(get_db)):
+    return PolicyDAL(db).list_all_ordered()
+
+
+@router.put("/policies/{key}", response_model=PolicyConfigOut)
+def update_policy(
+    key: str,
+    payload: PolicyConfigUpdate,
+    db: Session = Depends(get_db),
+):
+    dal = PolicyDAL(db)
+    with transaction_scope(db):
+        return dal.upsert_policy(key=key, value_float=payload.value_float, description=payload.description)
+
+
+@router.post("/quote", response_model=QuoteOut)
+def preview_quote(
+    payload: QuoteRequest,
+    db: Session = Depends(get_db),
+):
+    return RentalService(db).calculate_quote(payload).to_dict()
 
 
 @router.get("/messages-summary")
 def get_messages_summary(db: Session = Depends(get_db)):
-    msgs = list(
-        db.execute(select(ContractMessage).order_by(ContractMessage.created_at.asc())).scalars().all()
-    )
+    msgs = ContractDAL(db).list_all_messages_ordered()
     summary = {}
     for m in msgs:
         cid = str(m.contract_id)
@@ -66,6 +95,7 @@ def list_contracts(
     vehicle_id: Optional[int] = Query(default=None),
     db: Session = Depends(get_db),
 ):
+    RentalService(db).expire_overdue_contracts()
     return ContractDAL(db).list_detailed(status=status, vehicle_id=vehicle_id)
 
 
@@ -75,11 +105,13 @@ def get_calendar_contracts(
     end_date: date = Query(...),
     db: Session = Depends(get_db),
 ):
+    RentalService(db).expire_overdue_contracts()
     return ContractDAL(db).get_contracts_overlapping_period(start_date, end_date)
 
 
 @router.get("/dashboard", response_model=DashboardSummary)
 def get_dashboard_summary(db: Session = Depends(get_db)):
+    RentalService(db).expire_overdue_contracts()
     vehicle_counts = VehicleDAL(db).get_status_summary()
     rev = ContractDAL(db).get_revenue_summary()
     active_count = len(ContractDAL(db).list_detailed(status=ContractStatus.ACTIVE))
@@ -101,27 +133,40 @@ def create_contract_and_handover(
     return RentalService(db).create_contract_and_handover(payload)
 
 
-@router.post("/{contract_id}/preview-return", response_model=ExtraFeePreview)
-def preview_return_fees(
+@router.post("/{contract_id}/approve", response_model=ContractOut)
+def approve_booking_request(
     contract_id: int,
-    payload: ReturnVehicleRequest,
+    payload: BookingApprovalRequest = Body(default_factory=BookingApprovalRequest),
     db: Session = Depends(get_db),
 ):
-    return RentalService(db).preview_return_fees(contract_id, payload)
+    return RentalService(db).approve_booking_request(contract_id, payload)
 
 
-@router.post("/{contract_id}/return", response_model=ContractOut)
-def return_vehicle_and_checkout(
+@router.post("/{contract_id}/reject", response_model=ContractOut)
+def reject_booking_request(
     contract_id: int,
-    payload: ReturnVehicleRequest,
+    payload: BookingRejectionRequest,
     db: Session = Depends(get_db),
 ):
-    return RentalService(db).return_vehicle_and_checkout(contract_id, payload)
+    return RentalService(db).reject_booking_request(contract_id, payload)
+
+
+@router.post("/{contract_id}/submit-deposit", response_model=ContractOut)
+def submit_deposit_proof(
+    contract_id: int,
+    payload: DepositSubmitRequest,
+    db: Session = Depends(get_db),
+):
+    return RentalService(db).submit_deposit_proof(contract_id, payload)
 
 
 @router.post("/{contract_id}/confirm-deposit", response_model=ContractOut)
-def confirm_deposit(contract_id: int, db: Session = Depends(get_db)):
-    return RentalService(db).confirm_deposit(contract_id)
+def confirm_deposit(
+    contract_id: int,
+    payload: Optional[DepositConfirmRequest] = Body(default=None),
+    db: Session = Depends(get_db),
+):
+    return RentalService(db).confirm_deposit(contract_id, payload)
 
 
 @router.post("/{contract_id}/handover", response_model=ContractOut)
@@ -131,6 +176,15 @@ def confirm_handover(
     db: Session = Depends(get_db),
 ):
     return RentalService(db).confirm_handover(contract_id, payload)
+
+
+@router.get("/{contract_id}/cancel-preview", response_model=RefundPreviewOut)
+def preview_cancellation(
+    contract_id: int,
+    cancelled_by: str = Query(default="CUSTOMER"),
+    db: Session = Depends(get_db),
+):
+    return RentalService(db).preview_cancellation(contract_id, cancelled_by=cancelled_by).to_dict()
 
 
 @router.post("/{contract_id}/cancel", response_model=ContractOut)
@@ -149,6 +203,29 @@ def resolve_negotiation(
     db: Session = Depends(get_db),
 ):
     return RentalService(db).resolve_negotiation(contract_id, payload)
+
+
+@router.post("/{contract_id}/preview-return", response_model=ExtraFeePreview)
+def preview_return_fees(
+    contract_id: int,
+    payload: ReturnVehicleRequest,
+    db: Session = Depends(get_db),
+):
+    return RentalService(db).preview_return_fees(contract_id, payload)
+
+
+@router.post("/{contract_id}/return", response_model=ContractOut)
+def return_vehicle_and_checkout(
+    contract_id: int,
+    payload: ReturnVehicleRequest,
+    db: Session = Depends(get_db),
+):
+    return RentalService(db).return_vehicle_and_checkout(contract_id, payload)
+
+
+@router.get("/{contract_id}/state-logs", response_model=List[ContractStateLogOut])
+def list_contract_state_logs(contract_id: int, db: Session = Depends(get_db)):
+    return ContractDAL(db).list_state_logs(contract_id)
 
 
 @router.get("/{contract_id}/messages", response_model=List[ContractMessageOut])

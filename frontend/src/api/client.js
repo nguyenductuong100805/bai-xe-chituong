@@ -40,6 +40,17 @@ export const api = {
     }),
   getDashboard: () => request("/contracts/dashboard"),
   getPromos: () => request("/contracts/promos"),
+  getPolicies: () => request("/contracts/policies"),
+  updatePolicy: (key, payload) =>
+    request(`/contracts/policies/${encodeURIComponent(key)}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  getQuote: (payload) =>
+    request("/contracts/quote", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   getVehicles: (params = {}) => {
     const qs = new URLSearchParams();
     Object.entries(params).forEach(([k, v]) => {
@@ -122,23 +133,33 @@ export const api = {
     request(`/contracts/calendar?start_date=${startDate}&end_date=${endDate}`),
   createContract: (payload) =>
     request("/contracts", { method: "POST", body: JSON.stringify(payload) }),
-  previewReturn: (contractId, payload) =>
-    request(`/contracts/${contractId}/preview-return`, {
+  approveBooking: (contractId, payload = {}) =>
+    request(`/contracts/${contractId}/approve`, {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  returnVehicle: (contractId, payload) =>
-    request(`/contracts/${contractId}/return`, {
+  rejectBooking: (contractId, payload) =>
+    request(`/contracts/${contractId}/reject`, {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  confirmDeposit: (contractId) =>
-    request(`/contracts/${contractId}/confirm-deposit`, { method: "POST" }),
+  submitDeposit: (contractId, payload) =>
+    request(`/contracts/${contractId}/submit-deposit`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  confirmDeposit: (contractId, payload = {}) =>
+    request(`/contracts/${contractId}/confirm-deposit`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   confirmHandover: (contractId, payload) =>
     request(`/contracts/${contractId}/handover`, {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  previewCancellation: (contractId, cancelledBy = "CUSTOMER") =>
+    request(`/contracts/${contractId}/cancel-preview?cancelled_by=${encodeURIComponent(cancelledBy)}`),
   cancelContract: (contractId, payload) =>
     request(`/contracts/${contractId}/cancel`, {
       method: "POST",
@@ -149,6 +170,17 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  previewReturn: (contractId, payload) =>
+    request(`/contracts/${contractId}/preview-return`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  returnVehicle: (contractId, payload) =>
+    request(`/contracts/${contractId}/return`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getContractStateLogs: (contractId) => request(`/contracts/${contractId}/state-logs`),
   getContractMessages: (contractId) => request(`/contracts/${contractId}/messages`),
   getMessagesSummary: () => request("/contracts/messages-summary"),
   sendContractMessage: (contractId, payload) =>
@@ -157,6 +189,13 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   getVehiclePaymentInfo: (vehicleId) => request(`/vehicles/${vehicleId}/payment-info`),
+  getVehicleCalendar: (vehicleId, startDate, endDate) =>
+    request(`/vehicles/${vehicleId}/calendar?start_date=${startDate}&end_date=${endDate}`),
+  upsertVehicleCalendar: (vehicleId, payload) =>
+    request(`/vehicles/${vehicleId}/calendar`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
   getVehicleSchedule: (vehicleId) => request(`/vehicles/${vehicleId}/schedule`),
   getVehicleWaitlist: (vehicleId) => request(`/vehicles/${vehicleId}/waitlist`),
   joinVehicleWaitlist: (vehicleId, payload) =>

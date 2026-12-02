@@ -7,9 +7,9 @@ from sqlalchemy.orm import Session
 
 from app.core.database import transaction_scope
 from app.dal.vehicle_dal import VehicleDAL
-from app.models.entities import MaintenanceRecord, Vehicle, VehicleStateLog
+from app.models.entities import MaintenanceRecord, Review, Vehicle, VehicleStateLog
 from app.models.enums import RentalType, VehicleStatus
-from app.schemas.schemas import FinishMaintenanceRequest, MaintenanceRequest, VehicleCreate
+from app.schemas.schemas import FinishMaintenanceRequest, MaintenanceRequest, ReviewCreate, VehicleCreate
 from app.state_machine.vehicle_sm import (
     InvalidStateTransitionError,
     VehicleStateMachine,
@@ -33,6 +33,7 @@ class VehicleService:
         fuel_type: Optional[str] = None,
         no_collateral: Optional[bool] = None,
         delivery_available: Optional[bool] = None,
+        instant_book: Optional[bool] = None,
         max_price: Optional[float] = None,
         sort_by: Optional[str] = None,
     ) -> List[Vehicle]:
@@ -46,6 +47,7 @@ class VehicleService:
             fuel_type=fuel_type,
             no_collateral=no_collateral,
             delivery_available=delivery_available,
+            instant_book=instant_book,
             max_price=max_price,
             sort_by=sort_by,
         )
@@ -81,23 +83,36 @@ class VehicleService:
             )
             return vehicle
 
+    def add_review(self, vehicle_id: int, payload: ReviewCreate) -> Review:
+        vehicle = self.vehicle_dal.get_by_id(vehicle_id)
+        if not vehicle:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy xe.")
+        with transaction_scope(self.db):
+            review = Review(
+                vehicle_id=vehicle_id,
+                author_name=payload.author_name,
+                rating=payload.rating,
+                comment=payload.comment,
+            )
+            self.vehicle_dal.add_review(review)
+            vehicle.rating = self.vehicle_dal.compute_average_rating(vehicle_id)
+            self.vehicle_dal.update(vehicle)
+            return review
+
     def send_to_maintenance(self, vehicle_id: int, payload: MaintenanceRequest) -> Vehicle:
         vehicle = self.vehicle_dal.get_by_id(vehicle_id)
         if not vehicle:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy xe.")
 
-        try:
-            next_status = VehicleStateMachine.transition(
-                vehicle.status, VehicleTrigger.SEND_TO_MAINTENANCE
-            )
-        except InvalidStateTransitionError as exc:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
-
         with transaction_scope(self.db):
-            prev_status = vehicle.status
-            vehicle.status = next_status
-            self.vehicle_dal.update(vehicle)
+            try:
+                log = VehicleStateMachine.apply_transition(
+                    vehicle, VehicleTrigger.SEND_TO_MAINTENANCE, note=payload.description
+                )
+            except InvalidStateTransitionError as exc:
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
 
+            self.vehicle_dal.update(vehicle)
             self.vehicle_dal.add_maintenance_record(
                 MaintenanceRecord(
                     vehicle_id=vehicle.id,
@@ -107,15 +122,7 @@ class VehicleService:
                     is_completed=False,
                 )
             )
-            self.vehicle_dal.add_state_log(
-                VehicleStateLog(
-                    vehicle_id=vehicle.id,
-                    from_status=prev_status,
-                    to_status=next_status,
-                    trigger=VehicleTrigger.SEND_TO_MAINTENANCE.value,
-                    note=payload.description,
-                )
-            )
+            self.vehicle_dal.add_state_log(log)
             return vehicle
 
     def finish_maintenance(self, vehicle_id: int, payload: FinishMaintenanceRequest) -> Vehicle:
@@ -123,30 +130,21 @@ class VehicleService:
         if not vehicle:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy xe.")
 
-        try:
-            next_status = VehicleStateMachine.transition(
-                vehicle.status, VehicleTrigger.FINISH_MAINTENANCE
-            )
-        except InvalidStateTransitionError as exc:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
-
         with transaction_scope(self.db):
-            prev_status = vehicle.status
-            vehicle.status = next_status
-            self.vehicle_dal.update(vehicle)
+            try:
+                log = VehicleStateMachine.apply_transition(
+                    vehicle,
+                    VehicleTrigger.FINISH_MAINTENANCE,
+                    note=payload.note or "Hoàn tất bảo trì, xe sẵn sàng cho thuê",
+                )
+            except InvalidStateTransitionError as exc:
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
 
+            self.vehicle_dal.update(vehicle)
             self.vehicle_dal.complete_open_maintenance(
                 vehicle_id=vehicle.id,
                 end_date=date.today(),
                 cost=payload.final_cost,
             )
-            self.vehicle_dal.add_state_log(
-                VehicleStateLog(
-                    vehicle_id=vehicle.id,
-                    from_status=prev_status,
-                    to_status=next_status,
-                    trigger=VehicleTrigger.FINISH_MAINTENANCE.value,
-                    note=payload.note or "Hoàn tất bảo trì, xe sẵn sàng cho thuê",
-                )
-            )
+            self.vehicle_dal.add_state_log(log)
             return vehicle

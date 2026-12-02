@@ -4,11 +4,11 @@ from typing import List
 from fastapi import APIRouter, Depends, HTTPException
 import httpx
 from pydantic import BaseModel, Field
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.models.entities import Vehicle
+from app.dal.policy_dal import PolicyDAL
+from app.dal.vehicle_dal import VehicleDAL
 from app.models.enums import RentalType, VehicleStatus
 
 router = APIRouter(prefix="/api/chat", tags=["AI Chatbot"])
@@ -27,7 +27,14 @@ class ChatRequest(BaseModel):
 
 
 def _build_system_context(db: Session) -> str:
-    vehicles = list(db.execute(select(Vehicle).order_by(Vehicle.id.asc())).scalars().all())
+    vehicles = VehicleDAL(db).list_all_ordered()
+    policies = PolicyDAL(db).get_policy_map()
+    deposit_pct = int(policies.get("deposit_rate", 0.30) * 100)
+    grace_h = policies.get("free_cancel_grace_hours", 1.0)
+    min_days = policies.get("partial_refund_min_days", 2.0)
+    partial_pct = int(policies.get("partial_refund_rate", 0.70) * 100)
+    fuel_fee = int(policies.get("fuel_fee_per_10_percent", 150000.0))
+
     if vehicles:
         lines = []
         for v in vehicles:
@@ -37,6 +44,7 @@ def _build_system_context(db: Session) -> str:
                 VehicleStatus.MAINTENANCE: "Đang bảo trì",
             }.get(v.status, str(v.status))
             type_vn = "Tự lái" if v.rental_type == RentalType.SELF_DRIVE else "Có tài xế"
+            book_mode = "Đặt xe nhanh" if v.instant_book else "Chờ chủ xe duyệt"
             collateral_vn = "Hỗ trợ Miễn thế chấp" if v.no_collateral else "Yêu cầu thế chấp"
             delivery_vn = (
                 f"Giao tận nơi (miễn phí {v.delivery_free_km}km đầu, sau đó {int(v.delivery_fee_per_km):,}đ/km)"
@@ -46,8 +54,8 @@ def _build_system_context(db: Session) -> str:
             lines.append(
                 f"- {v.brand} {v.model} ({v.year}, {v.seats} chỗ, {v.transmission}, {v.fuel_type}) | "
                 f"Biển số: {v.license_plate} | Khu vực: {v.location_district}, {v.location_city} | "
-                f"Hình thức: {type_vn} | Trạng thái: {status_vn} | "
-                f"Giá ngày: {int(v.daily_rate):,}đ, Giá tháng: {int(v.monthly_rate):,}đ | "
+                f"Hình thức: {type_vn} ({book_mode}) | Trạng thái: {status_vn} | "
+                f"Giá ngày thường: {int(v.daily_rate):,}đ, Giá tháng: {int(v.monthly_rate):,}đ | "
                 f"Định mức: {v.daily_km_limit} km/ngày (vượt {int(v.extra_km_fee):,}đ/km), quá giờ {int(v.late_hour_fee):,}đ/giờ | "
                 f"{collateral_vn} | {delivery_vn} | Tiện nghi: {v.features}"
             )
@@ -58,14 +66,13 @@ def _build_system_context(db: Session) -> str:
     return f"""Bạn là Trợ lý AI tư vấn khách hàng chính thức của sàn cho thuê ô tô **Nhà Xe Chí Tường**.
 Hãy trả lời bằng tiếng Việt thân thiện, ngắn gọn, rõ ràng, trung thực dựa trên dữ liệu thật bên dưới. Không bịa đặt xe hoặc giá không có trong danh sách.
 
-=== NỘI QUY CHUNG CỦA SÀN NHÀ XE CHÍ TƯỜNG ===
-1. Giấy tờ nhận xe: Khách thuê cần xuất trình CCCD gắn chip bản gốc + Giấy phép lái xe (GPLX) hạng B1 trở lên (nếu thuê tự lái).
-2. Đặt cọc giữ chỗ: Tự động 30% tổng giá trị hợp đồng khi xác nhận đặt xe.
-3. Thế chấp tài sản khi nhận xe: Tiền mặt 15.000.000đ hoặc Xe máy kèm cà vẹt gốc (trừ các xe có hỗ trợ "Miễn thế chấp").
-4. Bảo hiểm chuyến đi: 95.000đ/ngày (tùy chọn bảo vệ va chạm & thủy kích).
-5. Phí nhiên liệu thiếu: 150.000đ cho mỗi 10% bình xăng/pin bị thiếu so với lúc bàn giao.
+=== NỘI QUY & CHÍNH SÁCH ĐỘNG CỦA SÀN NHÀ XE CHÍ TƯỜNG ===
+1. Giấy tờ nhận xe: Khách thuê cần xuất trình CCCD gắn chip bản gốc + Giấy phép lái xe (GPLX) hợp lệ (nếu thuê tự lái).
+2. Đặt cọc giữ chỗ: {deposit_pct}% tổng giá trị hợp đồng; phần còn lại thanh toán khi nhận xe.
+3. Chính sách hủy đơn: Hủy trong {grace_h:g} giờ đầu sau khi đặt được hoàn 100% cọc; hủy trước giờ nhận ≥ {min_days:g} ngày được hoàn {partial_pct}% cọc; hủy sát giờ mất cọc (hoặc gửi Thương lượng hủy cho chủ xe).
+4. Thế chấp tài sản khi nhận xe: Tiền mặt 15.000.000đ hoặc Xe máy kèm cà vẹt gốc (trừ các xe có hỗ trợ "Miễn thế chấp").
+5. Phí nhiên liệu thiếu: {fuel_fee:,}đ cho mỗi 10% bình xăng/pin bị thiếu so với lúc bàn giao.
 6. Phí vượt định mức km & quá giờ: Tính theo quy định riêng của từng chủ xe bên dưới.
-7. Quy định sử dụng: Không dùng xe vào mục đích phi pháp, không hút thuốc/chở hàng cấm, trả xe đúng giờ và nguyên trạng.
 
 === DANH SÁCH XE THỰC TẾ HIỆN CÓ TRÊN SÀN ===
 {fleet_info}

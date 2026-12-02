@@ -18,3 +18,8 @@ frontend/dist/
 Thumbs.db
 .vscode/
 .idea/
+
+.vercel
+.env*
+!.env.example
+!backend/.env.example

@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { Car, Compass, FileText, LogOut, MessageSquare, Save, User } from "lucide-react";
+import { Car, Clock, Compass, FileText, LogOut, MessageSquare, Save, Upload, User } from "lucide-react";
 import { api } from "../api/client";
-import { RENTAL_TYPE_LABEL, formatDate, formatVND } from "../utils/format";
+import { CONTRACT_STATUS_META, RENTAL_TYPE_LABEL, formatDate, formatDateTime, formatVND } from "../utils/format";
 import BookingModal from "./BookingModal";
 import ChatWidget from "./ChatWidget";
 import ContractChatModal from "./ContractChatModal";
@@ -20,11 +20,13 @@ export default function CustomerPortalView({
   onProfileUpdated,
   onLogout,
 }) {
-  const [tab, setTab] = useState("EXPLORE"); // EXPLORE | CONTRACTS | PROFILE
+  const [tab, setTab] = useState("EXPLORE"); // EXPLORE | CONTRACTS | MESSAGES | PROFILE
   const [detailVehicleId, setDetailVehicleId] = useState(null);
   const [bookingTarget, setBookingTarget] = useState(null);
   const [handoverContract, setHandoverContract] = useState(null);
   const [chatContract, setChatContract] = useState(null);
+  const [uploadingDepositId, setUploadingDepositId] = useState(null);
+  const [actionMsg, setActionMsg] = useState("");
 
   const customer = auth.customer || {};
   const [profileForm, setProfileForm] = useState({
@@ -48,30 +50,62 @@ export default function CustomerPortalView({
     return s && s.count > 0 && s.last_sender_role !== "CUSTOMER";
   }).length;
 
-  const handleImmediateCancel = async (c) => {
-    const reason = window.prompt(
-      `Hủy ngay hợp đồng ${c.contract_code} sẽ MẤT 100% tiền cọc (${formatVND(c.deposit_amount)}). Nhập lý do hủy:`
-    );
-    if (!reason || reason.trim().length < 3) return;
-    await api.cancelContract(c.id, {
-      mode: "IMMEDIATE",
-      reason: reason.trim(),
-      sender_name: profileForm.full_name,
-    });
-    onRefresh();
+  const handleUploadContractDeposit = async (contract, file) => {
+    if (!file) return;
+    setUploadingDepositId(contract.id);
+    setActionMsg("");
+    try {
+      const { url } = await api.uploadVehicleMedia(file);
+      await api.submitDeposit(contract.id, {
+        deposit_proof_image_url: url,
+        actor_name: profileForm.full_name,
+        note: "Khách hàng nộp ảnh biên lai chuyển khoản cọc",
+      });
+      setActionMsg(`Đã gửi ảnh biên lai cọc cho hợp đồng ${contract.contract_code}!`);
+      onRefresh();
+    } catch (err) {
+      window.alert(err.message);
+    } finally {
+      setUploadingDepositId(null);
+    }
+  };
+
+  const handlePolicyCancel = async (c) => {
+    try {
+      const preview = await api.previewCancellation(c.id, "CUSTOMER");
+      const reason = window.prompt(
+        `[Chính sách hủy tự động]\n${preview.explanation}\n\nNhập lý do hủy đơn ${c.contract_code} (tối thiểu 3 ký tự):`
+      );
+      if (!reason || reason.trim().length < 3) return;
+      await api.cancelContract(c.id, {
+        mode: "IMMEDIATE",
+        cancelled_by: "CUSTOMER",
+        reason: reason.trim(),
+        sender_name: profileForm.full_name,
+      });
+      setActionMsg(`Đã hủy hợp đồng ${c.contract_code}. Hoàn cọc: ${formatVND(preview.refund_amount)}.`);
+      onRefresh();
+    } catch (err) {
+      window.alert(err.message);
+    }
   };
 
   const handleStartNegotiateCancel = async (c) => {
     const reason = window.prompt("Nhập lý do bận không thuê nữa để gửi thương lượng cho Tài xế/Chủ xe:");
     if (!reason || reason.trim().length < 3) return;
-    await api.cancelContract(c.id, {
-      mode: "NEGOTIATE",
-      reason: reason.trim(),
-      sender_name: profileForm.full_name,
-      proposed_refund_amount: Math.round(c.deposit_amount * 0.5),
-    });
-    onRefresh();
-    setChatContract(c);
+    try {
+      await api.cancelContract(c.id, {
+        mode: "NEGOTIATE",
+        cancelled_by: "CUSTOMER",
+        reason: reason.trim(),
+        sender_name: profileForm.full_name,
+        proposed_refund_amount: Math.round(c.deposit_amount * 0.5),
+      });
+      onRefresh();
+      setChatContract(c);
+    } catch (err) {
+      window.alert(err.message);
+    }
   };
 
   const handleSaveProfile = async (e) => {
@@ -237,27 +271,38 @@ export default function CustomerPortalView({
           {tab === "CONTRACTS" && (
             <div className="space-y-4">
               <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs">
-                <h2 className="text-lg font-bold text-[#131b2e]">Hợp đồng thuê xe của tôi</h2>
+                <h2 className="text-lg font-bold text-[#131b2e]">Hợp đồng & Đơn đặt xe của tôi</h2>
                 <p className="text-xs text-slate-500">
-                  Theo dõi trạng thái cọc, xác nhận nhận xe tại chỗ, bộ đếm thời gian chạy và thương lượng hủy cuốc.
+                  Theo dõi tiến trình duyệt đơn, chuyển cọc giữ chỗ, biên bản giao nhận 2 bên, bộ đếm giờ chạy và chính sách hoàn cọc minh bạch.
                 </p>
+                {actionMsg && (
+                  <div className="mt-3 rounded-xl bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800">
+                    {actionMsg}
+                  </div>
+                )}
               </div>
 
               {myContracts.length === 0 ? (
                 <div className="rounded-2xl border border-slate-200/80 bg-white p-6 text-sm text-slate-500">
-                  Bạn chưa có hợp đồng thuê xe nào. Hãy chọn xe ở mục Thuê xe để đặt ngay.
+                  Bạn chưa có đơn đặt xe nào. Hãy chọn xe ở mục Thuê xe để đặt ngay.
                 </div>
               ) : (
                 <div className="space-y-3">
                   {myContracts.map((c) => {
-                    const statusMap = {
-                      PENDING_HANDOVER: { label: "Chờ nhận xe", cls: "bg-blue-50 text-blue-700" },
-                      NEGOTIATING_CANCEL: { label: "Đang thương lượng hủy", cls: "bg-amber-50 text-amber-800" },
-                      ACTIVE: { label: "Đang chạy", cls: "bg-indigo-100 text-[#00236f]" },
-                      COMPLETED: { label: "Hoàn tất", cls: "bg-emerald-50 text-emerald-700" },
-                      CANCELLED: { label: "Đã hủy", cls: "bg-rose-50 text-rose-700" },
+                    const st = CONTRACT_STATUS_META[c.status] || {
+                      label: c.status,
+                      cls: "bg-slate-100 text-slate-700",
                     };
-                    const st = statusMap[c.status] || { label: c.status, cls: "bg-slate-100" };
+                    const canCancelByPolicy = [
+                      "REQUESTED",
+                      "AWAITING_DEPOSIT",
+                      "DEPOSIT_SUBMITTED",
+                      "CONFIRMED",
+                      "PENDING_HANDOVER",
+                      "NEGOTIATING_CANCEL",
+                    ].includes(c.status);
+                    const canHandover = c.status === "CONFIRMED" || c.status === "PENDING_HANDOVER";
+
                     return (
                       <div
                         key={c.id}
@@ -265,11 +310,11 @@ export default function CustomerPortalView({
                       >
                         <div className="flex flex-wrap items-start justify-between gap-3">
                           <div>
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
                               <span className="font-mono text-xs font-bold text-[#00236f]">
                                 {c.contract_code}
                               </span>
-                              <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${st.cls}`}>
+                              <span className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${st.cls}`}>
                                 {st.label}
                               </span>
                               <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">
@@ -281,9 +326,9 @@ export default function CustomerPortalView({
                             </h3>
                             <p className="text-xs text-slate-500">
                               Lịch: {formatDate(c.start_date)} → {formatDate(c.expected_end_date)} &bull; Tổng:{" "}
-                              <strong>{formatVND(c.total_amount)}</strong> &bull; Cọc:{" "}
-                              <strong>{formatVND(c.deposit_amount)}</strong>{" "}
-                              ({c.deposit_confirmed ? "Đã xác nhận cọc ✓" : "Chờ chủ xe xác nhận cọc"})
+                              <strong>{formatVND(c.total_amount)}</strong> &bull; Cọc giữ chỗ:{" "}
+                              <strong>{formatVND(c.deposit_amount)}</strong> &bull; Trả khi nhận xe:{" "}
+                              <strong>{formatVND(c.remaining_amount_on_pickup ?? Math.max(0, c.total_amount - c.deposit_amount))}</strong>
                             </p>
                           </div>
 
@@ -296,6 +341,32 @@ export default function CustomerPortalView({
                           )}
                         </div>
 
+                        {c.status === "REQUESTED" && c.approval_deadline_at && (
+                          <div className="mt-2 flex items-center gap-1.5 rounded-xl bg-purple-50 px-3 py-2 text-xs text-purple-800">
+                            <Clock className="h-3.5 w-3.5" />
+                            Đang chờ chủ xe duyệt trước <strong>{formatDateTime(c.approval_deadline_at)}</strong> (chưa cần chuyển cọc).
+                          </div>
+                        )}
+
+                        {c.status === "AWAITING_DEPOSIT" && (
+                          <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-900">
+                            <div className="font-bold">
+                              Đơn đã giữ chỗ tạm thời — Vui lòng chuyển cọc {formatVND(c.deposit_amount)}
+                              {c.deposit_deadline_at ? ` trước ${formatDateTime(c.deposit_deadline_at)}` : ""}:
+                            </div>
+                            <label className="mt-2 inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 font-semibold text-white hover:bg-emerald-700">
+                              <Upload className="h-3.5 w-3.5" />
+                              {uploadingDepositId === c.id ? "Đang tải biên lai..." : "Tải ảnh biên lai đã chuyển cọc"}
+                              <input
+                                type="file"
+                                accept="image/*"
+                                className="hidden"
+                                onChange={(e) => handleUploadContractDeposit(c, e.target.files?.[0])}
+                              />
+                            </label>
+                          </div>
+                        )}
+
                         {c.rental_type === "WITH_DRIVER" && c.vehicle?.driver_name && (
                           <div className="mt-2 rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-700">
                             Tài xế phụ trách: <strong>{c.vehicle.driver_name}</strong> &bull; SĐT:{" "}
@@ -303,9 +374,9 @@ export default function CustomerPortalView({
                           </div>
                         )}
 
-                        {c.status === "CANCELLED" && (
+                        {(c.status === "CANCELLED" || c.status === "EXPIRED" || c.status === "REJECTED") && (
                           <div className="mt-2 rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-700">
-                            Đã hủy ({c.cancel_mode === "IMMEDIATE" ? "Hủy ngay" : "Thương lượng"}): {c.cancel_reason} &bull; Hoàn cọc:{" "}
+                            Lý do kết thúc: {c.cancel_reason || st.label} &bull; Hoàn cọc:{" "}
                             <strong>{formatVND(c.refund_amount)}</strong>
                           </div>
                         )}
@@ -319,33 +390,33 @@ export default function CustomerPortalView({
                             <MessageSquare className="h-3.5 w-3.5" /> Nhắn tin với Tài xế / Chủ xe
                           </button>
 
-                          {(c.status === "PENDING_HANDOVER" ||
-                            c.status === "NEGOTIATING_CANCEL" ||
-                            (c.status === "ACTIVE" && !c.actual_handover_at)) && (
-                            <>
-                              <button
-                                onClick={() => setHandoverContract(c)}
-                                className="rounded-xl border border-[#00236f] bg-[#f2f3ff] px-3.5 py-2 text-xs font-semibold text-[#00236f] hover:bg-[#e2e7ff]"
-                              >
-                                {c.customer_handover_confirmed
-                                  ? "Đã xác nhận nhận xe ✓ (Chờ chủ xe)"
-                                  : "Xác nhận nhận xe tại chỗ (+ Ảnh)"}
-                              </button>
-                              {c.status !== "NEGOTIATING_CANCEL" && (
-                                <button
-                                  onClick={() => handleStartNegotiateCancel(c)}
-                                  className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100"
-                                >
-                                  Thương lượng hủy cuốc
-                                </button>
-                              )}
-                              <button
-                                onClick={() => handleImmediateCancel(c)}
-                                className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
-                              >
-                                Hủy ngay (Mất 100% cọc)
-                              </button>
-                            </>
+                          {canHandover && (
+                            <button
+                              onClick={() => setHandoverContract(c)}
+                              className="rounded-xl border border-[#00236f] bg-[#f2f3ff] px-3.5 py-2 text-xs font-semibold text-[#00236f] hover:bg-[#e2e7ff]"
+                            >
+                              {c.customer_handover_confirmed
+                                ? "Đã xác nhận nhận xe ✓ (Chờ chủ xe)"
+                                : "Xác nhận nhận xe tại chỗ (+ Ảnh)"}
+                            </button>
+                          )}
+
+                          {canHandover && (
+                            <button
+                              onClick={() => handleStartNegotiateCancel(c)}
+                              className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100"
+                            >
+                              Thương lượng hủy cuốc
+                            </button>
+                          )}
+
+                          {canCancelByPolicy && (
+                            <button
+                              onClick={() => handlePolicyCancel(c)}
+                              className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                            >
+                              Hủy theo chính sách (Xem mức hoàn cọc)
+                            </button>
                           )}
                         </div>
                       </div>

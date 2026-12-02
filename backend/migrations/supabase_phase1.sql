@@ -1,0 +1,6 @@
+-- LƯU Ý SUPABASE SQL EDITOR:
+-- Vì Supabase SQL Editor tự bọc toàn bộ ô truy vấn vào 1 transaction duy nhất khi bấm Run,
+-- còn PostgreSQL bắt buộc ALTER TYPE ... ADD VALUE phải được commit trước khi dùng trong UPDATE (lỗi 55P04),
+-- vui lòng chạy lần lượt 2 file đã tách sẵn:
+--   1) Chạy trước: backend/migrations/supabase_phase1_step1_enums.sql
+--   2) Chạy tiếp:  backend/migrations/supabase_phase1_step2_schema.sql

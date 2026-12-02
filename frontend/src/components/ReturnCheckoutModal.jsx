@@ -9,8 +9,8 @@ export default function ReturnCheckoutModal({ contract, onClose, onSuccess }) {
     return_odometer: contract.handover_odometer + 200,
     return_fuel_percent: contract.handover_fuel_percent,
     late_hours: 0,
-    damage_fee: 0,
     cleaning_fee: 0,
+    damage_fee: 0,
     need_maintenance: false,
     maintenance_description: "",
     return_notes: "Đã kiểm tra xe khi nhận lại",
@@ -43,8 +43,8 @@ export default function ReturnCheckoutModal({ contract, onClose, onSuccess }) {
           return_odometer: Number(form.return_odometer),
           return_fuel_percent: Number(form.return_fuel_percent),
           late_hours: Number(form.late_hours),
-          damage_fee: Number(form.damage_fee),
           cleaning_fee: Number(form.cleaning_fee),
+          damage_fee: Number(form.damage_fee),
         });
         if (active) {
           setPreview(res);
@@ -70,8 +70,8 @@ export default function ReturnCheckoutModal({ contract, onClose, onSuccess }) {
         return_odometer: Number(form.return_odometer),
         return_fuel_percent: Number(form.return_fuel_percent),
         late_hours: Number(form.late_hours),
-        damage_fee: Number(form.damage_fee),
         cleaning_fee: Number(form.cleaning_fee),
+        damage_fee: Number(form.damage_fee),
         return_photos: returnPhotos,
       });
       onSuccess();
@@ -92,7 +92,7 @@ export default function ReturnCheckoutModal({ contract, onClose, onSuccess }) {
             </div>
             <div>
               <h3 className="text-lg font-bold text-slate-900">
-                Nhận Xe & Chốt Thanh Toán Nhanh
+                Nghiệm Thu Trả Xe & Quyết Toán Hợp Đồng
               </h3>
               <p className="text-xs text-slate-500">
                 Hợp đồng {contract.contract_code} • {contract.vehicle?.brand}{" "}
@@ -165,7 +165,9 @@ export default function ReturnCheckoutModal({ contract, onClose, onSuccess }) {
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-500">Số giờ trễ thêm</label>
+              <label className="mb-1 block text-xs font-medium text-slate-500">
+                Số giờ trễ thêm (vượt ngưỡng tự làm tròn +1 ngày)
+              </label>
               <input
                 type="number"
                 min="0"
@@ -175,7 +177,18 @@ export default function ReturnCheckoutModal({ contract, onClose, onSuccess }) {
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-500">Phí hư hỏng / Vệ sinh (VNĐ)</label>
+              <label className="mb-1 block text-xs font-medium text-slate-500">Phí vệ sinh / khử mùi (VNĐ)</label>
+              <input
+                type="number"
+                min="0"
+                step="50000"
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                value={form.cleaning_fee}
+                onChange={(e) => setForm({ ...form, cleaning_fee: e.target.value })}
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-500">Phí bồi thường hư hỏng (VNĐ)</label>
               <input
                 type="number"
                 min="0"
@@ -185,8 +198,8 @@ export default function ReturnCheckoutModal({ contract, onClose, onSuccess }) {
                 onChange={(e) => setForm({ ...form, damage_fee: e.target.value })}
               />
             </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-500">Ghi chú nhận xe</label>
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs font-medium text-slate-500">Ghi chú biên bản trả xe</label>
               <input
                 className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
                 value={form.return_notes}
@@ -237,7 +250,7 @@ export default function ReturnCheckoutModal({ contract, onClose, onSuccess }) {
                 checked={form.need_maintenance}
                 onChange={(e) => setForm({ ...form, need_maintenance: e.target.checked })}
               />
-              Xe cần bảo trì / sửa chữa ngay sau khi trả (Chuyển State Machine: Đang thuê → Bảo trì)
+              Xe cần bảo trì / sửa chữa ngay sau khi trả (State Machine: Đang thuê → Bảo trì)
             </label>
             {form.need_maintenance && (
               <input
@@ -250,53 +263,58 @@ export default function ReturnCheckoutModal({ contract, onClose, onSuccess }) {
             )}
           </div>
 
-          {/* Bảng tính phí phát sinh tự động */}
+          {/* Bảng breakdown quyết toán trả về từ settlement.py */}
           {preview && (
             <div className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm">
-              <div className="flex justify-between text-slate-600">
-                <span>Tiền thuê cơ bản + Tài xế:</span>
-                <span>{formatVND(contract.base_rental_fee + contract.driver_fee)}</span>
+              <div className="mb-1 text-xs font-bold uppercase tracking-wider text-slate-500">
+                Bảng quyết toán chi tiết ({preview.driven_km} / {preview.allowed_km} km định mức)
               </div>
-              <div className="flex justify-between text-slate-600">
-                <span>
-                  Vượt định mức km ({preview.driven_km} / {preview.allowed_km} km → dư {preview.extra_km} km):
-                </span>
-                <span className={preview.extra_km_charge > 0 ? "font-semibold text-rose-600" : ""}>
-                  {formatVND(preview.extra_km_charge)}
-                </span>
-              </div>
-              <div className="flex justify-between text-slate-600">
-                <span>Phí trễ ngày / quá giờ:</span>
-                <span className={preview.late_fee_charge > 0 ? "font-semibold text-rose-600" : ""}>
-                  {formatVND(preview.late_fee_charge)}
-                </span>
-              </div>
-              <div className="flex justify-between text-slate-600">
-                <span>Phí bù nhiên liệu:</span>
-                <span className={preview.fuel_fee_charge > 0 ? "font-semibold text-rose-600" : ""}>
-                  {formatVND(preview.fuel_fee_charge)}
-                </span>
-              </div>
-              <div className="flex justify-between text-slate-600">
-                <span>Phí hư hỏng / vệ sinh:</span>
-                <span>{formatVND(preview.damage_fee_charge)}</span>
-              </div>
-              <div className="flex justify-between border-t border-slate-200 pt-2 font-semibold text-slate-800">
-                <span>Tổng giá trị hợp đồng:</span>
-                <span>{formatVND(preview.total_amount)}</span>
-              </div>
-              <div className="flex justify-between text-slate-600">
-                <span>Đã đặt cọc trước:</span>
-                <span>- {formatVND(preview.deposit_amount)}</span>
-              </div>
-              <div className="flex justify-between border-t border-slate-300 pt-2 text-base font-bold text-emerald-700">
-                <span>
-                  {preview.amount_due_on_return < 0
-                    ? "Hoàn lại tiền cọc thừa cho khách:"
-                    : "Số tiền cần thu khi trả xe:"}
-                </span>
-                <span>{formatVND(Math.abs(preview.amount_due_on_return))}</span>
-              </div>
+
+              {preview.breakdown_lines?.length > 0 ? (
+                preview.breakdown_lines.map((line) => {
+                  if (line.kind === "SUMMARY") {
+                    const isFinal = line.code === "FINAL_TOTAL";
+                    const isBalance = line.code === "AMOUNT_DUE" || line.code === "REFUND_TO_CUSTOMER";
+                    return (
+                      <div
+                        key={line.code}
+                        className={`flex justify-between ${
+                          isBalance
+                            ? "border-t border-slate-300 pt-2 text-base font-bold text-emerald-700"
+                            : isFinal
+                            ? "border-t border-slate-200 pt-2 font-semibold text-slate-900"
+                            : "text-slate-600"
+                        }`}
+                      >
+                        <span>{line.label}:</span>
+                        <span>{line.code === "DEPOSIT_PAID" ? `- ${formatVND(line.amount)}` : formatVND(line.amount)}</span>
+                      </div>
+                    );
+                  }
+                  return (
+                    <div
+                      key={line.code}
+                      className={`flex justify-between ${
+                        line.kind === "DISCOUNT" ? "font-semibold text-emerald-700" : "text-slate-600"
+                      }`}
+                    >
+                      <span>{line.label}:</span>
+                      <span>
+                        {line.kind === "DISCOUNT" ? `- ${formatVND(line.amount)}` : formatVND(line.amount)}
+                      </span>
+                    </div>
+                  );
+                })
+              ) : (
+                <div className="flex justify-between font-bold text-emerald-700">
+                  <span>
+                    {preview.amount_due_on_return < 0
+                      ? "Hoàn lại tiền cọc thừa cho khách:"
+                      : "Số tiền cần thu khi trả xe:"}
+                  </span>
+                  <span>{formatVND(Math.abs(preview.amount_due_on_return))}</span>
+                </div>
+              )}
             </div>
           )}
 
@@ -314,7 +332,7 @@ export default function ReturnCheckoutModal({ contract, onClose, onSuccess }) {
               className="flex items-center gap-1.5 rounded-xl bg-emerald-600 px-5 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
             >
               <CheckCircle2 className="h-4 w-4" />
-              {submitting ? "Đang chốt..." : "Xác nhận trả xe & Thanh toán"}
+              {submitting ? "Đang chốt..." : "Xác nhận trả xe & Quyết toán"}
             </button>
           </div>
         </form>

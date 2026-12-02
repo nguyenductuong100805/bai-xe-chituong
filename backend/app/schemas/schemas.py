@@ -19,10 +19,42 @@ def validate_vn_license_plate(value: str) -> str:
     return cleaned
 
 
+class PolicyConfigOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    key: str
+    value_float: float
+    description: str
+    updated_at: datetime
+
+
+class PolicyConfigUpdate(BaseModel):
+    value_float: float = Field(..., ge=0)
+    description: Optional[str] = None
+
+
+class CarCalendarEntryUpsert(BaseModel):
+    calendar_date: date
+    is_blocked: bool = False
+    custom_daily_rate: Optional[float] = Field(default=None, ge=0)
+    note: Optional[str] = None
+
+
+class CarCalendarEntryOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    vehicle_id: int
+    calendar_date: date
+    is_blocked: bool
+    custom_daily_rate: Optional[float] = None
+    note: Optional[str] = None
+
+
 class VehicleCreate(BaseModel):
     license_plate: str = Field(..., min_length=4, max_length=20)
-    brand: str
-    model: str
+    brand: str = Field(..., min_length=1)
+    model: str = Field(..., min_length=1)
     year: int = Field(..., ge=2000, le=2030)
     seats: int = Field(default=5, ge=2, le=45)
     color: str = "Trắng"
@@ -35,11 +67,12 @@ class VehicleCreate(BaseModel):
     image_url: Optional[str] = None
     gallery_images: List[str] = Field(default_factory=list)
     walkaround_video_url: Optional[str] = None
+    instant_book: bool = True
     no_collateral: bool = False
     delivery_available: bool = True
-    delivery_free_km: int = 5
-    delivery_fee_per_km: float = 15000.0
-    insurance_daily_fee: float = 95000.0
+    delivery_free_km: int = Field(default=5, ge=0)
+    delivery_fee_per_km: float = Field(default=15000.0, ge=0)
+    insurance_daily_fee: float = Field(default=95000.0, ge=0)
     rental_type: RentalType = RentalType.SELF_DRIVE
     driver_name: Optional[str] = None
     driver_phone: Optional[str] = None
@@ -51,7 +84,10 @@ class VehicleCreate(BaseModel):
     @classmethod
     def check_plate(cls, v: str) -> str:
         return validate_vn_license_plate(v)
+
     daily_rate: float = Field(..., gt=0)
+    weekend_rate: Optional[float] = Field(default=None, gt=0)
+    holiday_rate: Optional[float] = Field(default=None, gt=0)
     monthly_rate: float = Field(..., gt=0)
     driver_daily_fee: float = Field(default=0.0, ge=0)
     daily_km_limit: int = Field(default=250, gt=0)
@@ -69,6 +105,19 @@ class VehicleStateLogOut(BaseModel):
     to_status: VehicleStatus
     trigger: str
     note: Optional[str]
+    created_at: datetime
+
+
+class ContractStateLogOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    from_status: Optional[ContractStatus] = None
+    to_status: ContractStatus
+    trigger: str
+    actor_role: str
+    actor_name: Optional[str] = None
+    reason: Optional[str] = None
     created_at: datetime
 
 
@@ -120,6 +169,8 @@ class VehicleOut(BaseModel):
             except Exception:
                 return []
         return v
+
+    instant_book: bool = True
     no_collateral: bool
     delivery_available: bool
     delivery_free_km: int
@@ -134,6 +185,8 @@ class VehicleOut(BaseModel):
     owner_name: Optional[str] = None
     vehicle_address: Optional[str] = None
     daily_rate: float
+    weekend_rate: Optional[float] = None
+    holiday_rate: Optional[float] = None
     monthly_rate: float
     driver_daily_fee: float
     daily_km_limit: int
@@ -148,6 +201,7 @@ class VehicleOut(BaseModel):
 class VehicleDetailOut(VehicleOut):
     state_logs: List[VehicleStateLogOut] = []
     reviews: List[ReviewOut] = []
+    calendar_entries: List[CarCalendarEntryOut] = []
 
 
 class MaintenanceRequest(BaseModel):
@@ -165,8 +219,15 @@ class PromoCodeOut(BaseModel):
 
     code: str
     description: str
+    discount_type: str = "PERCENT"
     discount_percent: float
+    discount_amount_fixed: float = 0.0
     max_discount_amount: float
+    min_order_value: float = 0.0
+    valid_from: Optional[datetime] = None
+    valid_until: Optional[datetime] = None
+    usage_limit: Optional[int] = None
+    used_count: int = 0
 
 
 class CustomerOut(BaseModel):
@@ -199,6 +260,7 @@ class DriverProfileOut(BaseModel):
     bank_account_number: Optional[str] = None
     bank_account_name: Optional[str] = None
     payment_qr_url: Optional[str] = None
+    penalty_points: int = 0
 
 
 class LoginRequest(BaseModel):
@@ -263,6 +325,54 @@ class AuthResponse(BaseModel):
     driver: Optional[DriverProfileOut] = None
 
 
+class BreakdownLineOut(BaseModel):
+    code: str
+    label: str
+    amount: float
+    kind: str = "CHARGE"
+
+
+class DailyPriceItemOut(BaseModel):
+    date: str
+    day_type: str
+    rate: float
+
+
+class QuoteRequest(BaseModel):
+    vehicle_id: int
+    rental_type: Optional[RentalType] = None
+    pricing_mode: PricingMode = PricingMode.DAILY
+    start_date: date
+    expected_end_date: date
+    start_time: str = "08:00"
+    end_time: str = "20:00"
+    include_insurance: bool = True
+    delivery_distance_km: int = Field(default=0, ge=0)
+    promo_code: Optional[str] = None
+
+
+class QuoteOut(BaseModel):
+    total_hours: float
+    billable_days: int
+    odd_hours: float
+    rounded_odd_hours_to_day: bool
+    odd_hour_fee: float
+    base_rental_fee: float
+    duration_discount: float
+    driver_fee: float
+    insurance_fee: float
+    delivery_fee: float
+    platform_service_fee: float
+    promo_code: Optional[str] = None
+    promo_discount: float
+    total_amount: float
+    deposit_rate: float
+    deposit_amount: float
+    remaining_amount_on_pickup: float
+    daily_items: List[DailyPriceItemOut] = []
+    breakdown_lines: List[BreakdownLineOut] = []
+
+
 class ContractCreateRequest(BaseModel):
     vehicle_id: int
     customer_name: str = Field(..., min_length=2)
@@ -282,7 +392,7 @@ class ContractCreateRequest(BaseModel):
     delivery_distance_km: int = Field(default=0, ge=0)
     promo_code: Optional[str] = None
     collateral_type: str = "MONEY"
-    deposit_amount: float = Field(default=0.0, ge=0)
+    deposit_amount: float = Field(default=0.0, ge=0)  # Backend tự tính lại theo tỷ lệ cấu hình
     deposit_proof_image_url: Optional[str] = None
     auto_handover: bool = False  # True nếu Admin giao xe trực tiếp ngay tại bãi
 
@@ -291,16 +401,55 @@ class ContractCreateRequest(BaseModel):
     handover_notes: Optional[str] = None
 
 
+class BookingApprovalRequest(BaseModel):
+    actor_role: str = "DRIVER"  # DRIVER | ADMIN
+    actor_name: Optional[str] = None
+    note: Optional[str] = None
+
+
+class BookingRejectionRequest(BaseModel):
+    actor_role: str = "DRIVER"  # DRIVER | ADMIN
+    actor_name: Optional[str] = None
+    reason: str = Field(..., min_length=3)
+
+
+class DepositSubmitRequest(BaseModel):
+    deposit_proof_image_url: str = Field(..., min_length=4)
+    actor_name: Optional[str] = None
+    note: Optional[str] = None
+
+
+class DepositConfirmRequest(BaseModel):
+    actor_role: str = "DRIVER"  # DRIVER | ADMIN
+    actor_name: Optional[str] = None
+    note: Optional[str] = None
+
+
 class HandoverConfirmRequest(BaseModel):
     actor_role: str  # CUSTOMER | DRIVER | ADMIN
+    actor_name: Optional[str] = None
     handover_odometer: Optional[int] = Field(default=None, ge=0)
     handover_fuel_percent: int = Field(default=100, ge=0, le=100)
     handover_notes: Optional[str] = None
     handover_photos: List[str] = Field(default_factory=list)
 
 
+class RefundPreviewOut(BaseModel):
+    cancelled_by: str
+    policy_tier: str
+    paid_deposit: float
+    refund_rate: float
+    refund_amount: float
+    retained_amount: float
+    owner_penalty_points: int
+    hours_since_booking: float
+    hours_before_pickup: float
+    explanation: str
+
+
 class CancelContractRequest(BaseModel):
     mode: str  # IMMEDIATE | NEGOTIATE
+    cancelled_by: str = "CUSTOMER"  # CUSTOMER | DRIVER | OWNER | ADMIN
     reason: str = Field(..., min_length=3)
     sender_name: Optional[str] = None
     proposed_refund_amount: Optional[float] = Field(default=None, ge=0)
@@ -392,9 +541,13 @@ class ContractOut(BaseModel):
     actual_return_date: Optional[date]
     actual_handover_at: Optional[datetime] = None
     actual_return_at: Optional[datetime] = None
+    approval_deadline_at: Optional[datetime] = None
+    deposit_deadline_at: Optional[datetime] = None
     base_rental_fee: float
+    duration_discount: float = 0.0
     driver_fee: float
     insurance_fee: float
+    platform_service_fee: float = 0.0
     delivery_address: Optional[str]
     delivery_distance_km: int
     delivery_fee: float
@@ -402,8 +555,25 @@ class ContractOut(BaseModel):
     discount_amount: float
     collateral_type: str
     deposit_amount: float
+    remaining_amount_on_pickup: float = 0.0
     deposit_proof_image_url: Optional[str] = None
     deposit_confirmed: bool = False
+    pricing_breakdown: Optional[dict] = Field(default=None, validation_alias="pricing_breakdown_json")
+    settlement_breakdown: Optional[dict] = Field(default=None, validation_alias="settlement_breakdown_json")
+
+    @field_validator("pricing_breakdown", "settlement_breakdown", mode="before")
+    @classmethod
+    def parse_breakdown_json(cls, v):
+        if v is None:
+            return None
+        if isinstance(v, str):
+            try:
+                parsed = json.loads(v)
+                return parsed if isinstance(parsed, dict) else None
+            except Exception:
+                return None
+        return v
+
     handover_odometer: int
     handover_fuel_percent: int
     handover_notes: Optional[str]
@@ -415,8 +585,10 @@ class ContractOut(BaseModel):
     return_notes: Optional[str]
     return_photos: List[str] = Field(default_factory=list)
     cancel_mode: Optional[str] = None
+    cancelled_by: Optional[str] = None
     cancel_reason: Optional[str] = None
     refund_amount: float = 0.0
+    owner_penalty_points_applied: int = 0
     cancelled_at: Optional[datetime] = None
 
     @field_validator("handover_photos", "return_photos", mode="before")
@@ -431,6 +603,7 @@ class ContractOut(BaseModel):
             except Exception:
                 return []
         return v
+
     late_hours: int
     extra_km_charge: float
     late_fee_charge: float
@@ -444,23 +617,34 @@ class ContractOut(BaseModel):
     created_at: datetime
     vehicle: Optional[VehicleOut] = None
     customer: Optional[CustomerOut] = None
+    state_logs: List[ContractStateLogOut] = []
 
 
 class ExtraFeePreview(BaseModel):
     rental_days: int
+    extra_days: int = 0
     extra_days_charge: float
+    late_hours: int = 0
+    overtime_rounded_to_day: bool = False
+    overtime_hour_charge: float = 0.0
     driven_km: int
     allowed_km: int
     extra_km: int
     extra_km_charge: float
     late_fee_charge: float
+    fuel_missing_percent: int = 0
     fuel_fee_charge: float
     damage_fee_charge: float
     cleaning_fee_charge: float
+    early_return_unused_days: int = 0
+    early_return_fee: float = 0.0
     total_extra_fee: float
     total_amount: float
     deposit_amount: float
     amount_due_on_return: float
+    additional_payment_required: float = 0.0
+    excess_deposit_refund: float = 0.0
+    breakdown_lines: List[BreakdownLineOut] = []
 
 
 class DashboardSummary(BaseModel):

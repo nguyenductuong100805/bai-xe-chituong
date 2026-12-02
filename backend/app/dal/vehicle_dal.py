@@ -6,28 +6,42 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.dal.base_dal import BaseDAL
 from app.models.entities import (
+    CarCalendar,
     MaintenanceRecord,
     RentalContract,
     Review,
     Vehicle,
     VehicleStateLog,
 )
-from app.models.enums import ContractStatus, RentalType, VehicleStatus
+from app.models.enums import RentalType, VehicleStatus
+from app.state_machine.booking_sm import SLOT_HOLDING_STATUSES
 
 
 class VehicleDAL(BaseDAL[Vehicle]):
     """
-    Data Access Layer cho Vehicle.
-    Hỗ trợ truy vấn nâng cao kiểu LINQ/HQL: lọc đa tiêu chí chuẩn Mioto,
-    subquery kiểm tra lịch trống, GROUP BY thống kê, và eager loading.
+    Data Access Layer cho Vehicle và CarCalendar.
+    Hỗ trợ truy vấn nâng cao chuẩn SQLAlchemy 2.0: lọc đa tiêu chí, khóa dòng chống race condition,
+    kiểm tra lịch trống & lịch chặn của chủ xe, thống kê GROUP BY, và eager loading.
     """
 
     def __init__(self, db: Session):
         super().__init__(Vehicle, db)
 
+    def get_for_update(self, vehicle_id: int) -> Optional[Vehicle]:
+        """Khóa dòng Vehicle trên PostgreSQL (`FOR UPDATE`) để tuần tự hóa các giao dịch đặt xe đồng thời."""
+        stmt = select(Vehicle).where(Vehicle.id == vehicle_id)
+        bind = self.db.get_bind()
+        if bind is not None and bind.dialect.name != "sqlite":
+            stmt = stmt.with_for_update()
+        return self.db.execute(stmt).scalar_one_or_none()
+
     def get_by_license_plate(self, license_plate: str) -> Optional[Vehicle]:
         stmt = select(Vehicle).where(Vehicle.license_plate == license_plate)
         return self.db.execute(stmt).scalar_one_or_none()
+
+    def list_all_ordered(self) -> List[Vehicle]:
+        stmt = select(Vehicle).order_by(Vehicle.id.asc())
+        return list(self.db.execute(stmt).scalars().all())
 
     def get_with_logs(self, vehicle_id: int) -> Optional[Vehicle]:
         stmt = (
@@ -36,6 +50,7 @@ class VehicleDAL(BaseDAL[Vehicle]):
                 selectinload(Vehicle.state_logs),
                 selectinload(Vehicle.maintenance_records),
                 selectinload(Vehicle.reviews),
+                selectinload(Vehicle.calendar_entries),
             )
             .where(Vehicle.id == vehicle_id)
         )
@@ -52,6 +67,7 @@ class VehicleDAL(BaseDAL[Vehicle]):
         fuel_type: Optional[str] = None,
         no_collateral: Optional[bool] = None,
         delivery_available: Optional[bool] = None,
+        instant_book: Optional[bool] = None,
         max_price: Optional[float] = None,
         sort_by: Optional[str] = None,
     ) -> List[Vehicle]:
@@ -73,6 +89,8 @@ class VehicleDAL(BaseDAL[Vehicle]):
             conditions.append(Vehicle.no_collateral.is_(True))
         if delivery_available is True:
             conditions.append(Vehicle.delivery_available.is_(True))
+        if instant_book is True:
+            conditions.append(Vehicle.instant_book.is_(True))
         if max_price is not None:
             conditions.append(Vehicle.daily_rate <= max_price)
         if keyword:
@@ -111,15 +129,25 @@ class VehicleDAL(BaseDAL[Vehicle]):
         overlapping_contracts = (
             select(RentalContract.vehicle_id)
             .where(
-                RentalContract.status == ContractStatus.ACTIVE,
+                RentalContract.status.in_(list(SLOT_HOLDING_STATUSES)),
                 RentalContract.start_date <= end_date,
                 RentalContract.expected_end_date >= start_date,
+            )
+            .scalar_subquery()
+        )
+        blocked_vehicles = (
+            select(CarCalendar.vehicle_id)
+            .where(
+                CarCalendar.is_blocked.is_(True),
+                CarCalendar.calendar_date >= start_date,
+                CarCalendar.calendar_date <= end_date,
             )
             .scalar_subquery()
         )
         stmt = select(Vehicle).where(
             Vehicle.status == VehicleStatus.AVAILABLE,
             Vehicle.id.not_in(overlapping_contracts),
+            Vehicle.id.not_in(blocked_vehicles),
         )
         if rental_type is not None:
             stmt = stmt.where(Vehicle.rental_type == rental_type)
@@ -149,7 +177,15 @@ class VehicleDAL(BaseDAL[Vehicle]):
         self.db.flush()
         return review
 
-    def complete_open_maintenance(self, vehicle_id: int, end_date: date, cost: Optional[float] = None) -> None:
+    def compute_average_rating(self, vehicle_id: int) -> float:
+        avg_val = self.db.execute(
+            select(func.avg(Review.rating)).where(Review.vehicle_id == vehicle_id)
+        ).scalar_one()
+        return round(float(avg_val or 5.0), 1)
+
+    def complete_open_maintenance(
+        self, vehicle_id: int, end_date: date, cost: Optional[float] = None
+    ) -> None:
         stmt = (
             select(MaintenanceRecord)
             .where(
@@ -166,3 +202,61 @@ class VehicleDAL(BaseDAL[Vehicle]):
                 rec.cost = cost
             self.db.add(rec)
         self.db.flush()
+
+    # --- Lịch riêng của xe (CarCalendar: ngày bận & giá riêng theo ngày) ---
+    def get_calendar_map(
+        self, vehicle_id: int, start_date: date, end_date: date
+    ) -> Dict[date, CarCalendar]:
+        stmt = select(CarCalendar).where(
+            CarCalendar.vehicle_id == vehicle_id,
+            CarCalendar.calendar_date >= start_date,
+            CarCalendar.calendar_date <= end_date,
+        )
+        rows = self.db.execute(stmt).scalars().all()
+        return {r.calendar_date: r for r in rows}
+
+    def list_blocked_dates(
+        self, vehicle_id: int, start_date: date, end_date: date
+    ) -> List[date]:
+        stmt = (
+            select(CarCalendar.calendar_date)
+            .where(
+                CarCalendar.vehicle_id == vehicle_id,
+                CarCalendar.is_blocked.is_(True),
+                CarCalendar.calendar_date >= start_date,
+                CarCalendar.calendar_date <= end_date,
+            )
+            .order_by(CarCalendar.calendar_date.asc())
+        )
+        return list(self.db.execute(stmt).scalars().all())
+
+    def upsert_calendar_entry(
+        self,
+        vehicle_id: int,
+        calendar_date: date,
+        is_blocked: bool = False,
+        custom_daily_rate: Optional[float] = None,
+        note: Optional[str] = None,
+    ) -> CarCalendar:
+        stmt = select(CarCalendar).where(
+            CarCalendar.vehicle_id == vehicle_id,
+            CarCalendar.calendar_date == calendar_date,
+        )
+        entry = self.db.execute(stmt).scalar_one_or_none()
+        if entry:
+            entry.is_blocked = is_blocked
+            entry.custom_daily_rate = custom_daily_rate
+            entry.note = note
+            self.db.add(entry)
+            self.db.flush()
+            return entry
+        entry = CarCalendar(
+            vehicle_id=vehicle_id,
+            calendar_date=calendar_date,
+            is_blocked=is_blocked,
+            custom_daily_rate=custom_daily_rate,
+            note=note,
+        )
+        self.db.add(entry)
+        self.db.flush()
+        return entry

@@ -15,7 +15,7 @@ import {
   Video,
 } from "lucide-react";
 import { api } from "../api/client";
-import { RENTAL_TYPE_LABEL, STATUS_META, formatDate, formatVND } from "../utils/format";
+import { CONTRACT_STATUS_META, RENTAL_TYPE_LABEL, STATUS_META, formatDate, formatVND } from "../utils/format";
 import ContractChatModal from "./ContractChatModal";
 import HandoverConfirmModal from "./HandoverConfirmModal";
 import LiveRentalTimer from "./LiveRentalTimer";
@@ -101,9 +101,11 @@ export default function DriverPortalView({
     vehicle_address: "",
     owner_name: driver.full_name || auth.full_name || "",
     daily_rate: 1000000,
+    weekend_rate: "",
     monthly_rate: 22000000,
     driver_daily_fee: 500000,
     fuel_consumption: "7.0L/100km",
+    instant_book: true,
     no_collateral: false,
     delivery_available: true,
     delivery_free_km: 5,
@@ -146,8 +148,65 @@ export default function DriverPortalView({
   };
 
   const handleConfirmDeposit = async (contractId) => {
-    await api.confirmDeposit(contractId);
-    onRefresh();
+    try {
+      await api.confirmDeposit(contractId, {
+        actor_role: "DRIVER",
+        actor_name: profileForm.full_name,
+      });
+      onRefresh();
+    } catch (err) {
+      window.alert(err.message);
+    }
+  };
+
+  const handleApproveRequest = async (contractId) => {
+    try {
+      await api.approveBooking(contractId, {
+        actor_role: "DRIVER",
+        actor_name: profileForm.full_name,
+      });
+      onRefresh();
+    } catch (err) {
+      window.alert(err.message);
+    }
+  };
+
+  const handleRejectRequest = async (contractId, isDeposit = false) => {
+    const reason = window.prompt(
+      isDeposit
+        ? "Nhập lý do từ chối ảnh biên lai cọc (tối thiểu 3 ký tự):"
+        : "Nhập lý do từ chối yêu cầu thuê xe (tối thiểu 3 ký tự):"
+    );
+    if (!reason || reason.trim().length < 3) return;
+    try {
+      await api.rejectBooking(contractId, {
+        actor_role: "DRIVER",
+        actor_name: profileForm.full_name,
+        reason: reason.trim(),
+      });
+      onRefresh();
+    } catch (err) {
+      window.alert(err.message);
+    }
+  };
+
+  const handleOwnerCancelConfirmed = async (c) => {
+    try {
+      const preview = await api.previewCancellation(c.id, "DRIVER");
+      const reason = window.prompt(
+        `[Cảnh báo Chủ xe hủy đơn]\n${preview.explanation}\n\nNhập lý do bắt buộc phải hủy đơn:`
+      );
+      if (!reason || reason.trim().length < 3) return;
+      await api.cancelContract(c.id, {
+        mode: "IMMEDIATE",
+        cancelled_by: "DRIVER",
+        reason: reason.trim(),
+        sender_name: profileForm.full_name,
+      });
+      onRefresh();
+    } catch (err) {
+      window.alert(err.message);
+    }
   };
 
   const handleLicenseUpload = (e) => {
@@ -241,6 +300,7 @@ export default function DriverPortalView({
         year: Number(vehicleForm.year),
         seats: Number(vehicleForm.seats),
         daily_rate: Number(vehicleForm.daily_rate),
+        weekend_rate: vehicleForm.weekend_rate ? Number(vehicleForm.weekend_rate) : null,
         monthly_rate: Number(vehicleForm.monthly_rate),
         driver_daily_fee: Number(vehicleForm.driver_daily_fee),
         delivery_free_km: Number(vehicleForm.delivery_free_km),
@@ -637,8 +697,19 @@ export default function DriverPortalView({
                   />
                 </div>
 
-                {/* Chính sách giao xe & thế chấp của Chủ xe */}
+                {/* Chính sách Đặt xe nhanh, giao xe & thế chấp của Chủ xe */}
                 <div className="sm:col-span-2 grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-slate-50/60 p-4 sm:grid-cols-2">
+                  <label className="sm:col-span-2 flex cursor-pointer items-center gap-2 text-xs font-bold text-[#00236f]">
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4 accent-[#00236f]"
+                      checked={vehicleForm.instant_book}
+                      onChange={(e) =>
+                        setVehicleForm({ ...vehicleForm, instant_book: e.target.checked })
+                      }
+                    />
+                    Bật Đặt xe nhanh (Instant Book — Khách giữ lịch & chuyển cọc ngay không cần chờ duyệt)
+                  </label>
                   <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800">
                     <input
                       type="checkbox"
@@ -884,104 +955,146 @@ export default function DriverPortalView({
                 </div>
               ) : (
                 <div className="space-y-3">
-                  {driverContracts.map((c) => (
-                    <div
-                      key={c.id}
-                      className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs"
-                    >
-                      <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono text-xs font-bold text-[#00236f]">
-                              {c.contract_code}
-                            </span>
-                            <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-slate-700">
-                              {c.status}
-                            </span>
-                          </div>
-                          <h3 className="mt-1 text-base font-bold text-slate-900">
-                            {c.vehicle?.brand} {c.vehicle?.model} ({c.vehicle?.license_plate})
-                          </h3>
-                          <p className="text-xs text-slate-600">
-                            Khách: <strong>{c.customer?.full_name}</strong> ({c.customer?.phone}) &bull;{" "}
-                            {formatDate(c.start_date)} → {formatDate(c.expected_end_date)} &bull; Cọc:{" "}
-                            <strong>{formatVND(c.deposit_amount)}</strong>
-                          </p>
-                        </div>
-
-                        {c.status === "ACTIVE" && (
-                          <LiveRentalTimer
-                            handoverAt={c.actual_handover_at}
-                            fallbackStartAt={c.created_at}
-                            expectedEndAt={c.expected_end_datetime}
-                          />
-                        )}
-                      </div>
-
-                      {c.deposit_proof_image_url && (
-                        <div className="mt-3 flex items-center gap-3 rounded-xl bg-slate-50 p-3 text-xs">
-                          <img
-                            src={c.deposit_proof_image_url}
-                            alt="Bill cọc"
-                            className="h-16 w-16 rounded-lg border object-cover"
-                          />
+                  {driverContracts.map((c) => {
+                    const st = CONTRACT_STATUS_META[c.status] || {
+                      label: c.status,
+                      cls: "bg-slate-100 text-slate-700",
+                    };
+                    return (
+                      <div
+                        key={c.id}
+                        className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-3">
                           <div>
-                            <div className="font-semibold text-slate-800">
-                              Ảnh xác minh chuyển khoản cọc từ khách
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono text-xs font-bold text-[#00236f]">
+                                {c.contract_code}
+                              </span>
+                              <span className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${st.cls}`}>
+                                {st.label}
+                              </span>
                             </div>
-                            <div className="text-slate-500">
-                              Trạng thái: {c.deposit_confirmed ? "Đã xác nhận nhận tiền ✓" : "Chờ tài xế xác nhận"}
+                            <h3 className="mt-1 text-base font-bold text-slate-900">
+                              {c.vehicle?.brand} {c.vehicle?.model} ({c.vehicle?.license_plate})
+                            </h3>
+                            <p className="text-xs text-slate-600">
+                              Khách: <strong>{c.customer?.full_name}</strong> ({c.customer?.phone}) &bull;{" "}
+                              {formatDate(c.start_date)} → {formatDate(c.expected_end_date)} &bull; Tổng:{" "}
+                              <strong>{formatVND(c.total_amount)}</strong> &bull; Cọc:{" "}
+                              <strong>{formatVND(c.deposit_amount)}</strong>
+                            </p>
+                          </div>
+
+                          {c.status === "ACTIVE" && (
+                            <LiveRentalTimer
+                              handoverAt={c.actual_handover_at}
+                              fallbackStartAt={c.created_at}
+                              expectedEndAt={c.expected_end_datetime}
+                            />
+                          )}
+                        </div>
+
+                        {c.deposit_proof_image_url && (
+                          <div className="mt-3 flex items-center gap-3 rounded-xl bg-slate-50 p-3 text-xs">
+                            <img
+                              src={c.deposit_proof_image_url}
+                              alt="Bill cọc"
+                              className="h-16 w-16 rounded-lg border object-cover"
+                            />
+                            <div>
+                              <div className="font-semibold text-slate-800">
+                                Ảnh xác minh chuyển khoản cọc từ khách
+                              </div>
+                              <div className="text-slate-500">
+                                Trạng thái: {c.deposit_confirmed ? "Đã xác nhận nhận tiền ✓" : "Chờ chủ xe đối soát"}
+                              </div>
                             </div>
                           </div>
+                        )}
+
+                        <div className="mt-3 flex flex-wrap gap-2">
+                          <button
+                            onClick={() => setChatContract(c)}
+                            className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold ${
+                              c.status === "NEGOTIATING_CANCEL"
+                                ? "border border-amber-400 bg-amber-100 text-amber-900"
+                                : "bg-[#00236f] text-white hover:bg-[#1e3a8a]"
+                            }`}
+                          >
+                            <MessageSquare className="h-3.5 w-3.5" />
+                            {c.status === "NEGOTIATING_CANCEL"
+                              ? "Xử lý thương lượng hủy cuốc!"
+                              : "Nhắn tin với khách"}
+                          </button>
+
+                          {c.status === "REQUESTED" && (
+                            <>
+                              <button
+                                onClick={() => handleApproveRequest(c.id)}
+                                className="rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+                              >
+                                Duyệt cho thuê (Chuyển chờ cọc)
+                              </button>
+                              <button
+                                onClick={() => handleRejectRequest(c.id, false)}
+                                className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                              >
+                                Từ chối yêu cầu
+                              </button>
+                            </>
+                          )}
+
+                          {(c.status === "DEPOSIT_SUBMITTED" || c.status === "AWAITING_DEPOSIT") && (
+                            <>
+                              <button
+                                onClick={() => handleConfirmDeposit(c.id)}
+                                className="rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+                              >
+                                Xác nhận đã nhận cọc (Giữ lịch CONFIRMED)
+                              </button>
+                              {c.status === "DEPOSIT_SUBMITTED" && (
+                                <button
+                                  onClick={() => handleRejectRequest(c.id, true)}
+                                  className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                                >
+                                  Từ chối bill cọc sai
+                                </button>
+                              )}
+                            </>
+                          )}
+
+                          {(c.status === "CONFIRMED" || c.status === "PENDING_HANDOVER") && (
+                            <>
+                              <button
+                                onClick={() => setHandoverContract(c)}
+                                className="rounded-xl border border-[#00236f] bg-[#f2f3ff] px-3.5 py-2 text-xs font-semibold text-[#00236f] hover:bg-[#e2e7ff]"
+                              >
+                                {c.owner_handover_confirmed
+                                  ? "Đã xác nhận giao xe ✓ (Chờ khách)"
+                                  : "Xác nhận giao xe tại chỗ (+ Ảnh)"}
+                              </button>
+                              <button
+                                onClick={() => handleOwnerCancelConfirmed(c)}
+                                className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                              >
+                                Chủ xe hủy đơn
+                              </button>
+                            </>
+                          )}
+
+                          {c.status === "ACTIVE" && (
+                            <button
+                              onClick={() => setCheckoutContract(c)}
+                              className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+                            >
+                              Nghiệm thu & Trả xe (+ Ảnh)
+                            </button>
+                          )}
                         </div>
-                      )}
-
-                      <div className="mt-3 flex flex-wrap gap-2">
-                        <button
-                          onClick={() => setChatContract(c)}
-                          className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold ${
-                            c.status === "NEGOTIATING_CANCEL"
-                              ? "border border-amber-400 bg-amber-100 text-amber-900"
-                              : "bg-[#00236f] text-white hover:bg-[#1e3a8a]"
-                          }`}
-                        >
-                          <MessageSquare className="h-3.5 w-3.5" />
-                          {c.status === "NEGOTIATING_CANCEL"
-                            ? "Xử lý thương lượng hủy cuốc!"
-                            : "Nhắn tin với khách"}
-                        </button>
-
-                        {!c.deposit_confirmed && c.status !== "CANCELLED" && (
-                          <button
-                            onClick={() => handleConfirmDeposit(c.id)}
-                            className="rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
-                          >
-                            Xác nhận đã nhận cọc
-                          </button>
-                        )}
-                        {(c.status === "PENDING_HANDOVER" ||
-                          c.status === "NEGOTIATING_CANCEL" ||
-                          (c.status === "ACTIVE" && !c.actual_handover_at)) && (
-                          <button
-                            onClick={() => setHandoverContract(c)}
-                            className="rounded-xl border border-[#00236f] bg-[#f2f3ff] px-3.5 py-2 text-xs font-semibold text-[#00236f] hover:bg-[#e2e7ff]"
-                          >
-                            {c.owner_handover_confirmed
-                              ? "Đã xác nhận giao xe ✓"
-                              : "Xác nhận giao xe tại chỗ (+ Ảnh)"}
-                          </button>
-                        )}
-                        {c.status === "ACTIVE" && (
-                          <button
-                            onClick={() => setCheckoutContract(c)}
-                            className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
-                          >
-                            Nghiệm thu & Trả xe (+ Ảnh)
-                          </button>
-                        )}
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
