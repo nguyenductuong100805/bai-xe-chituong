@@ -52,7 +52,7 @@ export const formatDateTime = (dtStr) => {
  * Chuẩn hóa tên xe hiển thị: nếu dòng xe đã chứa sẵn hãng xe (VD: brand="Mazda", model="Mazda 3"
  * hoặc brand="Xe Tăng", model="Xe tăng") thì tự động khử phần trùng để không bao giờ hiện "Mazda Mazda 3".
  */
-export const formatVehicleName = (brand, model, year) => {
+export const formatVehicleName = (brand, model) => {
   const b = String(brand || "").trim();
   const m = String(model || "").trim();
   let combined = "";
@@ -69,8 +69,7 @@ export const formatVehicleName = (brand, model, year) => {
   } else {
     combined = b || m || "Phương tiện";
   }
-  const cleanTitle = combined.charAt(0).toUpperCase() + combined.slice(1);
-  return year ? `${cleanTitle} ${year}` : cleanTitle;
+  return combined.charAt(0).toUpperCase() + combined.slice(1);
 };
 
 export const STATUS_META = {
