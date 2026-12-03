@@ -222,7 +222,12 @@ def workspace_sync(
 
     dashboard = None
     if resolved.role == "ADMIN":
-        dashboard = ReportDAL(db).get_admin_dashboard_summary().model_dump(mode="json")
+        try:
+            with db.begin_nested():
+                raw_dash = ReportDAL(db).get_admin_dashboard_summary()
+                dashboard = DashboardSummary.model_validate(raw_dash).model_dump(mode="json")
+        except Exception:
+            dashboard = None
 
     return {
         "profile": profile_out,

@@ -1008,6 +1008,15 @@ def test_durable_kyc_upload_and_cross_table_avatar_sync(phase3_db):
         assert cx5_in_list["driver_id"] == drv_auth.driver.id
         assert cx5_in_list["gallery_images"] == []  # Đã lược bỏ khỏi danh sách chung cho siêu nhẹ
 
+        sync_cust = workspace_sync(principal=p_cust, db=db)
+        assert len(sync_cust["contracts"]) == 1
+
+        sync_adm = workspace_sync(principal=p_admin, db=db)
+        assert sync_adm["dashboard"] is not None
+        assert sync_adm["dashboard"]["total_vehicles"] >= 2
+        assert len(sync_adm["vehicles"]) >= 2
+        assert len(sync_adm["contracts"]) >= 1
+
         db.expunge_all()  # Mô phỏng phiên HTTP mới khi người dùng bấm xem chi tiết xe
         full_cx5 = get_vehicle_detail(vehicle_id=car_with_gallery.id, principal=p_cust, db=db)
         assert len(full_cx5.gallery_images) == 2  # Vào chi tiết xe vẫn tải đủ 100% bộ ảnh!

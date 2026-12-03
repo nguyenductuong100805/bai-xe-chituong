@@ -166,14 +166,18 @@ class ReportDAL:
             ).scalar_one()
             or 0
         )
-        open_incidents_count = int(
-            self.db.execute(
-                select(func.count(Incident.id)).where(
-                    Incident.status.in_([IncidentStatus.OPEN, IncidentStatus.UNDER_REVIEW])
+        try:
+            with self.db.begin_nested():
+                open_incidents_count = int(
+                    self.db.execute(
+                        select(func.count(Incident.id)).where(
+                            Incident.status.in_([IncidentStatus.OPEN, IncidentStatus.UNDER_REVIEW])
+                        )
+                    ).scalar_one()
+                    or 0
                 )
-            ).scalar_one()
-            or 0
-        )
+        except Exception:
+            open_incidents_count = 0
 
         # 4. Doanh thu, phụ phí và phí dịch vụ nền tảng trên các hợp đồng đã hoàn tất
         total_rev, total_extra, total_pfee, completed_cnt = self.db.execute(

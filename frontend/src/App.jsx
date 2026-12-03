@@ -146,7 +146,25 @@ export default function App() {
         setDashboard(sync.dashboard);
       }
     } catch {
-      // Giữ nguyên toàn bộ danh sách xe / đơn đặt / tin nhắn hiện tại khi mạng chập chờn
+      // Dự phòng an toàn: nếu đồng bộ gộp gặp sự cố tạm thời, gọi riêng từng phần để không bao giờ trống dữ liệu
+      try {
+        const [vehsRes, ctrsRes, dashRes] = await Promise.allSettled([
+          api.getVehicles(),
+          api.getContracts(),
+          authRole === "ADMIN" ? api.getDashboard() : Promise.resolve(null),
+        ]);
+        if (vehsRes.status === "fulfilled" && Array.isArray(vehsRes.value)) {
+          setVehicles(vehsRes.value);
+        }
+        if (ctrsRes.status === "fulfilled" && Array.isArray(ctrsRes.value)) {
+          setContracts(ctrsRes.value);
+        }
+        if (authRole === "ADMIN" && dashRes.status === "fulfilled" && dashRes.value) {
+          setDashboard(dashRes.value);
+        }
+      } catch {
+        // Giữ nguyên dữ liệu đang hiển thị
+      }
     } finally {
       syncInFlightRef.current = false;
     }
