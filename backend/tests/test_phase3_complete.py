@@ -37,6 +37,7 @@ from app.models.enums import (
     IncidentStatus,
     IncidentType,
     ListingStatus,
+    PricingMode,
     RentalType,
 )
 from app.routers.contracts import confirm_deposit
@@ -59,6 +60,7 @@ from app.schemas.schemas import (
 )
 from app.services.incident_service import IncidentService
 from app.services.license_service import LicenseService
+from app.services.pricing import QuoteOptions, compute_quote
 from app.services.rental_service import RentalService
 from app.services.vehicle_service import VehicleService
 
@@ -673,23 +675,54 @@ def test_prevent_same_customer_or_same_driver_running_two_cars_simultaneously(ph
         )
         assert first_booking.status == ContractStatus.AWAITING_DEPOSIT
 
-        # 1) Cùng Khách A đang có đơn Có tài xế chưa xong -> đặt thêm đơn Có tài xế khác (kể cả trùng giờ hay khác ngày) đều bị chặn 409!
-        with pytest.raises(HTTPException) as exc_same_cust:
+        # 1) Cùng Khách A đang có đơn Có tài xế chưa xong -> ĐẶT THÊM ĐƯỢC xe Có tài xế khác (khác xe, khác tài xế)!
+        second_chauffeur = r_svc.create_contract_and_handover(
+            ContractCreateRequest(
+                vehicle_id=car_3_other_driver.id,
+                customer_name="Khách Hàng A",
+                customer_phone="0348616240",
+                customer_id_card="079205001122",
+                rental_type=RentalType.WITH_DRIVER,
+                start_date=date(2026, 12, 20),
+                expected_end_date=date(2026, 12, 21),
+                start_time="10:00",
+                end_time="17:00",
+            )
+        )
+        assert second_chauffeur.id is not None
+        assert second_chauffeur.status == ContractStatus.REQUESTED
+
+        # Nhưng cố đặt TRÙNG CÙNG 1 XE đã giữ lịch (car_1 ngày 15/12 -> 16/12) -> vẫn bị chặn 409!
+        with pytest.raises(HTTPException) as exc_same_car:
             r_svc.create_contract_and_handover(
                 ContractCreateRequest(
-                    vehicle_id=car_3_other_driver.id,
+                    vehicle_id=car_1.id,
                     customer_name="Khách Hàng A",
                     customer_phone="0348616240",
                     customer_id_card="079205001122",
                     rental_type=RentalType.WITH_DRIVER,
-                    start_date=date(2026, 12, 20),
-                    expected_end_date=date(2026, 12, 21),
-                    start_time="10:00",
-                    end_time="17:00",
+                    start_date=date(2026, 12, 15),
+                    expected_end_date=date(2026, 12, 16),
+                    start_time="08:00",
+                    end_time="18:00",
                 )
             )
-        assert exc_same_cust.value.status_code == 409
-        assert "chưa hoàn thành" in exc_same_cust.value.detail
+        assert exc_same_car.value.status_code == 409
+
+        # Kiểm tra báo giá dài hạn 1 năm (365 ngày) hoạt động chính xác & có chiết khấu dài hạn 15%
+        year_quote = compute_quote(
+            car_3_other_driver,
+            datetime(2026, 1, 1, 8, 0),
+            datetime(2027, 1, 1, 8, 0),
+            options=QuoteOptions(
+                rental_type=RentalType.WITH_DRIVER,
+                pricing_mode=PricingMode.DAILY,
+                chauffeur_package=ChauffeurPackage.CITY_DAILY,
+            ),
+        )
+        assert year_quote.billable_days == 365
+        assert len(year_quote.daily_items) == 365
+        assert year_quote.duration_discount > 0
 
         # 2) Riêng xe Tự lái (SELF_DRIVE): cùng 1 khách hàng đã xác thực GPLX đặt bao nhiêu xe khác nhau cũng được!
         lic_svc = LicenseService(db)

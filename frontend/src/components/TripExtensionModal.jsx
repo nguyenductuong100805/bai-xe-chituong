@@ -62,7 +62,7 @@ export default function TripExtensionModal({ contract, onClose, onSuccess }) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-      <div className="w-full max-w-lg rounded-2xl bg-white shadow-2xl">
+      <div className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white shadow-2xl">
         <div className="flex items-center justify-between border-b px-6 py-4">
           <div className="flex items-center gap-2.5">
             <div className="rounded-xl bg-indigo-50 p-2 text-[#00236f]">
@@ -130,14 +130,14 @@ export default function TripExtensionModal({ contract, onClose, onSuccess }) {
                 .map((b) => (
                   <div
                     key={b.code}
-                    className={`flex justify-between ${
+                    className={`flex items-start justify-between gap-3 ${
                       b.code === "TOTAL_AMOUNT"
                         ? "border-t border-slate-200 pt-2 text-sm font-extrabold text-[#00236f]"
                         : "text-slate-600"
                     }`}
                   >
-                    <span>{b.label}:</span>
-                    <span>
+                    <span className="min-w-0 break-words">{b.label}:</span>
+                    <span className="shrink-0 whitespace-nowrap tabular-nums">
                       {b.kind === "DISCOUNT" ? `- ${formatVND(b.amount)}` : formatVND(b.amount)}
                     </span>
                   </div>

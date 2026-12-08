@@ -17,27 +17,15 @@ import {
 import { api } from "../api/client";
 import { CHAUFFEUR_PACKAGE_OPTIONS, formatDate, formatDateTime, formatVND, formatVehicleName } from "../utils/format";
 
-const UNFINISHED_CONTRACT_STATUSES = new Set([
-  "REQUESTED",
-  "AWAITING_DEPOSIT",
-  "DEPOSIT_SUBMITTED",
-  "CONFIRMED",
-  "PENDING_HANDOVER",
-  "NEGOTIATING_CANCEL",
-  "ACTIVE",
-]);
-
 export default function BookingModal({
   vehicle,
   initialDate,
   defaultCustomer,
-  existingCustomerContracts = [],
   isCustomerMode = false,
   onClose,
   onSuccess,
 }) {
   const todayStr = initialDate || new Date().toISOString().slice(0, 10);
-  const isInstantBook = vehicle.instant_book !== false;
 
   const [promos, setPromos] = useState([]);
   const [driverPayment, setDriverPayment] = useState(null);
@@ -46,6 +34,7 @@ export default function BookingModal({
   const [quote, setQuote] = useState(null);
   const [quoteError, setQuoteError] = useState("");
   const [loadingQuote, setLoadingQuote] = useState(false);
+  const [showAllDailyRates, setShowAllDailyRates] = useState(false);
 
   const [form, setForm] = useState({
     customer_name: defaultCustomer?.full_name || "",
@@ -94,14 +83,9 @@ export default function BookingModal({
     return pickStart < slotEnd && pickEnd > slotStart;
   });
 
-  // Với dịch vụ Có tài xế: mỗi tài khoản chỉ được giữ 1 đơn Có tài xế cho đến khi hoàn thành đơn hiện tại
-  // (Riêng Tự lái khách được đặt bao nhiêu xe tùy nhu cầu)
-  const unfinishedChauffeurContract =
-    isCustomerMode && form.rental_type === "WITH_DRIVER"
-      ? existingCustomerContracts.find(
-          (c) => c.rental_type === "WITH_DRIVER" && UNFINISHED_CONTRACT_STATUSES.has(c.status)
-        ) || null
-      : null;
+  useEffect(() => {
+    setShowAllDailyRates(false);
+  }, [form.start_date, form.expected_end_date]);
 
   // Gọi bộ tính giá thống nhất trên hệ thống
   useEffect(() => {
@@ -267,11 +251,9 @@ export default function BookingModal({
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-5 p-6">
-          {(error || quoteError || overlappingBusySlot || unfinishedChauffeurContract) && (
+          {(error || quoteError || overlappingBusySlot) && (
             <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">
-              {unfinishedChauffeurContract
-                ? `Tài khoản của bạn đang có đơn xe Có tài xế ${unfinishedChauffeurContract.contract_code} (${formatDate(unfinishedChauffeurContract.start_date)} → ${formatDate(unfinishedChauffeurContract.expected_end_date)}) chưa hoàn thành. Với dịch vụ Có tài xế, bạn chỉ được đặt 1 xe cho tới khi xong đơn hiện tại (riêng xe Tự lái bạn có thể đặt nhiều xe tùy ý).`
-                : overlappingBusySlot
+              {overlappingBusySlot
                 ? `Khung thời gian bạn chọn bị trùng với lịch xe đã đặt (${formatDateTime(overlappingBusySlot.start_datetime)} → ${formatDateTime(overlappingBusySlot.expected_end_datetime)}). Vui lòng chọn ngày trống khác!`
                 : error || quoteError}
             </div>
@@ -280,7 +262,7 @@ export default function BookingModal({
           {busySlots.length > 0 && (
             <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-3.5 text-xs text-amber-900">
               <div className="font-bold">Lưu ý — Các khoảng ngày xe đã kín lịch (đã khóa đặt trùng):</div>
-              <div className="mt-1.5 flex flex-wrap gap-1.5">
+              <div className="mt-1.5 flex max-h-28 flex-wrap gap-1.5 overflow-y-auto pr-1">
                 {busySlots.map((s) => (
                   <span
                     key={s.contract_id}
@@ -568,7 +550,7 @@ export default function BookingModal({
                     <input
                       type="number"
                       min="0"
-                      max="30"
+                      max="365"
                       className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
                       value={form.overnight_nights}
                       onChange={(e) => setForm({ ...form, overnight_nights: e.target.value })}
@@ -699,33 +681,84 @@ export default function BookingModal({
 
             {quote ? (
               <>
-                {quote.daily_items?.length > 0 && (
-                  <div className="mb-2 flex flex-wrap gap-1.5">
-                    {quote.daily_items.map((d) => (
-                      <span
-                        key={d.date}
-                        className={`rounded-md border px-2 py-0.5 text-[11px] font-medium ${
-                          d.day_type === "HOLIDAY"
-                            ? "border-rose-200 bg-rose-50 text-rose-700"
-                            : d.day_type === "WEEKEND"
-                            ? "border-amber-200 bg-amber-50 text-amber-800"
-                            : d.day_type === "CUSTOM"
-                            ? "border-indigo-200 bg-indigo-50 text-indigo-800"
-                            : "border-slate-200 bg-white text-slate-600"
-                        }`}
-                      >
-                        {d.date.slice(5)}: {formatVND(d.rate)}{" "}
-                        {d.day_type === "WEEKEND"
-                          ? "(Cuối tuần)"
-                          : d.day_type === "HOLIDAY"
-                          ? "(Ngày lễ)"
-                          : d.day_type === "CUSTOM"
-                          ? "(Giá riêng)"
-                          : ""}
-                      </span>
-                    ))}
-                  </div>
-                )}
+                {quote.daily_items?.length > 0 && (() => {
+                  const items = quote.daily_items;
+                  const normalCount = items.filter((d) => d.day_type === "NORMAL").length;
+                  const weekendCount = items.filter((d) => d.day_type === "WEEKEND").length;
+                  const holidayCount = items.filter((d) => d.day_type === "HOLIDAY").length;
+                  const customCount = items.filter((d) => d.day_type === "CUSTOM").length;
+                  const isLongTerm = items.length > 7;
+                  return (
+                    <div className="mb-2 space-y-2">
+                      {isLongTerm && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs">
+                          <div className="flex flex-wrap items-center gap-1.5 text-slate-700">
+                            <span className="font-bold text-[#00236f]">
+                              Tổng lịch: {items.length} ngày
+                            </span>
+                            {normalCount > 0 && (
+                              <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px]">
+                                Thường: {normalCount} ngày
+                              </span>
+                            )}
+                            {weekendCount > 0 && (
+                              <span className="rounded bg-amber-50 px-2 py-0.5 text-[11px] text-amber-800">
+                                Cuối tuần: {weekendCount} ngày
+                              </span>
+                            )}
+                            {holidayCount > 0 && (
+                              <span className="rounded bg-rose-50 px-2 py-0.5 text-[11px] text-rose-700">
+                                Ngày lễ: {holidayCount} ngày
+                              </span>
+                            )}
+                            {customCount > 0 && (
+                              <span className="rounded bg-indigo-50 px-2 py-0.5 text-[11px] text-indigo-800">
+                                Giá riêng: {customCount} ngày
+                              </span>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setShowAllDailyRates((prev) => !prev)}
+                            className="shrink-0 font-bold text-[#00236f] hover:underline"
+                          >
+                            {showAllDailyRates
+                              ? "Thu gọn"
+                              : `Xem chi tiết từng ngày (${items.length} ngày)`}
+                          </button>
+                        </div>
+                      )}
+
+                      {(!isLongTerm || showAllDailyRates) && (
+                        <div className="flex max-h-36 flex-wrap gap-1.5 overflow-y-auto rounded-lg border border-slate-200/80 bg-white p-2">
+                          {items.map((d) => (
+                            <span
+                              key={d.date}
+                              className={`whitespace-nowrap rounded-md border px-2 py-0.5 text-[11px] font-medium ${
+                                d.day_type === "HOLIDAY"
+                                  ? "border-rose-200 bg-rose-50 text-rose-700"
+                                  : d.day_type === "WEEKEND"
+                                  ? "border-amber-200 bg-amber-50 text-amber-800"
+                                  : d.day_type === "CUSTOM"
+                                  ? "border-indigo-200 bg-indigo-50 text-indigo-800"
+                                  : "border-slate-200 bg-white text-slate-600"
+                              }`}
+                            >
+                              {d.date.slice(5)}: {formatVND(d.rate)}{" "}
+                              {d.day_type === "WEEKEND"
+                                ? "(Cuối tuần)"
+                                : d.day_type === "HOLIDAY"
+                                ? "(Ngày lễ)"
+                                : d.day_type === "CUSTOM"
+                                ? "(Giá riêng)"
+                                : ""}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {quote.breakdown_lines.map((line) => {
                   if (line.kind === "SUMMARY") {
@@ -742,7 +775,7 @@ export default function BookingModal({
                     return (
                       <div
                         key={line.code}
-                        className={`flex justify-between ${
+                        className={`flex items-start justify-between gap-3 ${
                           isTotal
                             ? "mt-2 border-t border-slate-200 pt-2 text-base font-bold text-slate-900"
                             : isDeposit
@@ -750,20 +783,22 @@ export default function BookingModal({
                             : "text-xs text-slate-600"
                         }`}
                       >
-                        <span>{line.label}:</span>
-                        <span>{formatVND(line.amount)}</span>
+                        <span className="min-w-0 break-words">{line.label}:</span>
+                        <span className="shrink-0 whitespace-nowrap tabular-nums">
+                          {formatVND(line.amount)}
+                        </span>
                       </div>
                     );
                   }
                   return (
                     <div
                       key={line.code}
-                      className={`flex justify-between ${
+                      className={`flex items-start justify-between gap-3 ${
                         line.kind === "DISCOUNT" ? "font-semibold text-emerald-700" : "text-slate-600"
                       }`}
                     >
-                      <span>{line.label}:</span>
-                      <span>
+                      <span className="min-w-0 break-words">{line.label}:</span>
+                      <span className="shrink-0 whitespace-nowrap tabular-nums">
                         {line.kind === "DISCOUNT" ? `- ${formatVND(line.amount)}` : formatVND(line.amount)}
                       </span>
                     </div>
@@ -818,8 +853,7 @@ export default function BookingModal({
               disabled={
                 submitting ||
                 !!quoteError ||
-                !!overlappingBusySlot ||
-                !!unfinishedChauffeurContract
+                !!overlappingBusySlot
               }
               className="rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
             >

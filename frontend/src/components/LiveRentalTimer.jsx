@@ -31,18 +31,18 @@ export default function LiveRentalTimer({ handoverAt, fallbackStartAt, expectedE
 
   return (
     <div
-      className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold ${
+      className={`inline-flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border px-3 py-1.5 text-xs font-semibold ${
         isOverdue
           ? "border-rose-200 bg-rose-50 text-rose-700"
           : "border-blue-200 bg-blue-50 text-[#00236f]"
       }`}
     >
-      <Clock className="h-3.5 w-3.5 animate-pulse" />
-      <span>
+      <Clock className="h-3.5 w-3.5 shrink-0 animate-pulse" />
+      <span className="whitespace-nowrap">
         Đã chạy: <strong>{formatDuration(elapsedMs)}</strong>
       </span>
       {endMs && (
-        <span className="border-l border-current/20 pl-2 text-[11px]">
+        <span className="whitespace-nowrap border-l border-current/20 pl-2 text-[11px]">
           {isOverdue
             ? `Quá hạn +${formatDuration(now - endMs)}`
             : `Còn lại: ${formatDuration(endMs - now)}`}

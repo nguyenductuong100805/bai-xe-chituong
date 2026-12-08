@@ -292,57 +292,79 @@ export default function ContractDetailModal({
           {/* 3. Bảng chi tiết chi phí & Tiền cọc 30% */}
           <div className="space-y-1.5 rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
             <div className="text-sm font-bold text-slate-900">Chi tiết chi phí & Tiền đặt cọc</div>
-            <div className="flex justify-between text-slate-600">
-              <span>Tiền thuê xe cơ bản:</span>
-              <strong className="text-slate-900">{formatVND(contract.base_rental_fee)}</strong>
+            <div className="flex items-start justify-between gap-3 text-slate-600">
+              <span className="min-w-0 break-words">Tiền thuê xe cơ bản:</span>
+              <strong className="shrink-0 whitespace-nowrap tabular-nums text-slate-900">
+                {formatVND(contract.base_rental_fee)}
+              </strong>
             </div>
             {contract.driver_fee > 0 && (
-              <div className="flex justify-between text-slate-600">
-                <span>Phí phục vụ tài xế:</span>
-                <strong className="text-slate-900">{formatVND(contract.driver_fee)}</strong>
+              <div className="flex items-start justify-between gap-3 text-slate-600">
+                <span className="min-w-0 break-words">Phí phục vụ tài xế:</span>
+                <strong className="shrink-0 whitespace-nowrap tabular-nums text-slate-900">
+                  {formatVND(contract.driver_fee)}
+                </strong>
               </div>
             )}
             {contract.overnight_fee > 0 && (
-              <div className="flex justify-between text-slate-600">
-                <span>Phụ phí tài xế nghỉ qua đêm ({contract.overnight_nights} đêm):</span>
-                <strong className="text-slate-900">{formatVND(contract.overnight_fee)}</strong>
+              <div className="flex items-start justify-between gap-3 text-slate-600">
+                <span className="min-w-0 break-words">
+                  Phụ phí tài xế nghỉ qua đêm ({contract.overnight_nights} đêm):
+                </span>
+                <strong className="shrink-0 whitespace-nowrap tabular-nums text-slate-900">
+                  {formatVND(contract.overnight_fee)}
+                </strong>
               </div>
             )}
             {contract.insurance_fee > 0 && (
-              <div className="flex justify-between text-slate-600">
-                <span>Bảo hiểm chuyến đi:</span>
-                <strong className="text-slate-900">{formatVND(contract.insurance_fee)}</strong>
+              <div className="flex items-start justify-between gap-3 text-slate-600">
+                <span className="min-w-0 break-words">Bảo hiểm chuyến đi:</span>
+                <strong className="shrink-0 whitespace-nowrap tabular-nums text-slate-900">
+                  {formatVND(contract.insurance_fee)}
+                </strong>
               </div>
             )}
             {contract.delivery_fee > 0 && (
-              <div className="flex justify-between text-slate-600">
-                <span>Phí giao xe tận nơi:</span>
-                <strong className="text-slate-900">{formatVND(contract.delivery_fee)}</strong>
+              <div className="flex items-start justify-between gap-3 text-slate-600">
+                <span className="min-w-0 break-words">Phí giao xe tận nơi:</span>
+                <strong className="shrink-0 whitespace-nowrap tabular-nums text-slate-900">
+                  {formatVND(contract.delivery_fee)}
+                </strong>
               </div>
             )}
             {contract.platform_service_fee > 0 && (
-              <div className="flex justify-between text-slate-600">
-                <span>Phí dịch vụ hệ thống:</span>
-                <strong className="text-slate-900">{formatVND(contract.platform_service_fee)}</strong>
+              <div className="flex items-start justify-between gap-3 text-slate-600">
+                <span className="min-w-0 break-words">Phí dịch vụ hệ thống:</span>
+                <strong className="shrink-0 whitespace-nowrap tabular-nums text-slate-900">
+                  {formatVND(contract.platform_service_fee)}
+                </strong>
               </div>
             )}
             {(contract.duration_discount > 0 || contract.discount_amount > 0) && (
-              <div className="flex justify-between text-emerald-700">
-                <span>Ưu đãi / Giảm giá:</span>
-                <strong>- {formatVND((contract.duration_discount || 0) + (contract.discount_amount || 0))}</strong>
+              <div className="flex items-start justify-between gap-3 text-emerald-700">
+                <span className="min-w-0 break-words">Ưu đãi / Giảm giá:</span>
+                <strong className="shrink-0 whitespace-nowrap tabular-nums">
+                  - {formatVND((contract.duration_discount || 0) + (contract.discount_amount || 0))}
+                </strong>
               </div>
             )}
-            <div className="flex justify-between border-t border-slate-200 pt-2 text-sm font-extrabold text-[#00236f]">
-              <span>Tổng cộng chuyến đi:</span>
-              <span>{formatVND(contract.total_amount)}</span>
+            <div className="flex items-start justify-between gap-3 border-t border-slate-200 pt-2 text-sm font-extrabold text-[#00236f]">
+              <span className="min-w-0 break-words">Tổng cộng chuyến đi:</span>
+              <span className="shrink-0 whitespace-nowrap tabular-nums">
+                {formatVND(contract.total_amount)}
+              </span>
             </div>
-            <div className="flex justify-between rounded-xl bg-emerald-50 px-3 py-2 font-bold text-emerald-900">
-              <span>Tiền đặt cọc giữ xe (30%):</span>
-              <span>{formatVND(contract.deposit_amount)}</span>
+            <div className="flex items-start justify-between gap-3 rounded-xl bg-emerald-50 px-3 py-2 font-bold text-emerald-900">
+              <span className="min-w-0 break-words">Tiền đặt cọc giữ xe (30%):</span>
+              <span className="shrink-0 whitespace-nowrap tabular-nums">
+                {formatVND(contract.deposit_amount)}
+              </span>
             </div>
-            <div className="flex justify-between px-1 text-slate-600">
-              <span>Phần còn lại thanh toán khi nhận/trả xe:</span>
-              <strong>{formatVND(contract.remaining_amount_on_pickup)}</strong>
+            <div className="flex items-start justify-between gap-3 px-1 text-slate-600">
+              <span className="min-w-0 break-words">Phần còn lại thanh toán khi nhận/trả xe:</span>
+              <strong className="shrink-0 whitespace-nowrap tabular-nums">
+                {formatVND(contract.remaining_amount_on_pickup)}
+              </strong>
             </div>
           </div>
 
